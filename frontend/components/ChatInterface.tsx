@@ -117,6 +117,9 @@ export const ChatInterface: React.FC = () => {
           // If developer default or real user, set
           setCurrentUser(data.user);
         } else {
+          if (res.status === 401 && typeof window !== "undefined") {
+            localStorage.removeItem("amra_auth_token");
+          }
           setCurrentUser(null);
         }
       } catch {

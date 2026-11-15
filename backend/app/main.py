@@ -12,12 +12,13 @@ app = FastAPI(
     description="Agentic Middleware orchestrating arXiv, Kaggle, and FastMCP tools with Cloudflare Edge Caching.",
 )
 
-# Enable CORS strictly for configured frontend origins
+# Enable CORS strictly for configured frontend origins & local network dev
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.ALLOWED_ORIGINS,
+    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|.*\.pages\.dev)(:\d+)?",
     allow_credentials=True,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["*"],
     allow_headers=["*"],
 )
 

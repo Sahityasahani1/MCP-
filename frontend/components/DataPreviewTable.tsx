@@ -69,7 +69,13 @@ export const DataPreviewTable: React.FC<DataPreviewProps> = ({ data }) => {
   const prefix = data.dataset_name;
 
   const apiBaseUrl = getApiBaseUrl();
-  const authParam = `?api_key=${encodeURIComponent(process.env.NEXT_PUBLIC_API_KEY || "amra-secret-key-2026")}`;
+  const [authToken] = useState<string>(() => {
+    if (typeof window !== "undefined") {
+      return localStorage.getItem("amra_auth_token") || process.env.NEXT_PUBLIC_API_KEY || "amra-secret-key-2026";
+    }
+    return process.env.NEXT_PUBLIC_API_KEY || "amra-secret-key-2026";
+  });
+  const authParam = `?api_key=${encodeURIComponent(authToken)}`;
 
   const handleCopyPythonCode = () => {
     const code = `# =====================================================================

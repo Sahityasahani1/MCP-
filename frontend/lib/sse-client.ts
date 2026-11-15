@@ -51,6 +51,9 @@ export async function consumeSSEStream(
     });
 
     if (!response.ok) {
+      if (response.status === 401 && typeof window !== "undefined") {
+        localStorage.removeItem("amra_auth_token");
+      }
       const errText = await response.text();
       callbacks.onError?.(`HTTP ${response.status}: ${errText}`);
       return;
