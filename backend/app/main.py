@@ -3,13 +3,13 @@
 from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from .config import settings
-from .routers import chat, data, auth, cache
+from .routers import chat, data, auth, cache, dns
 from .cache import app_cache, apply_edge_cache_headers
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    description="Agentic Middleware orchestrating arXiv, Kaggle, and FastMCP tools with Cloudflare Edge Caching.",
+    description="Agentic Middleware orchestrating arXiv, Kaggle, and FastMCP tools with Cloudflare Edge Caching and 1.1.1.1 DNS.",
 )
 
 # Enable CORS strictly for configured frontend origins & local network dev
@@ -27,6 +27,7 @@ app.include_router(auth.router)
 app.include_router(chat.router)
 app.include_router(data.router)
 app.include_router(cache.router)
+app.include_router(dns.router)
 
 
 @app.get("/api/health")

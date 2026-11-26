@@ -41,6 +41,15 @@ class Settings(BaseSettings):
     MICROSOFT_CLIENT_ID: str = os.getenv("MICROSOFT_CLIENT_ID", "")
     MICROSOFT_CLIENT_SECRET: str = os.getenv("MICROSOFT_CLIENT_SECRET", "")
 
+    # Cloudflare DNS & Edge Network
+    CLOUDFLARE_API_TOKEN: str = os.getenv("CLOUDFLARE_API_TOKEN", "")
+    CLOUDFLARE_ZONE_ID: str = os.getenv("CLOUDFLARE_ZONE_ID", "")
+    CLOUDFLARE_ACCOUNT_ID: str = os.getenv("CLOUDFLARE_ACCOUNT_ID", "")
+    CLOUDFLARE_DOMAIN: str = os.getenv("CLOUDFLARE_DOMAIN", "amra.ai")
+    CLOUDFLARE_DOH_URL: str = os.getenv("CLOUDFLARE_DOH_URL", "https://cloudflare-dns.com/dns-query")
+    CLOUDFLARE_DNS_PRIMARY: str = "1.1.1.1"
+    CLOUDFLARE_DNS_SECONDARY: str = "1.0.0.1"
+
     ALLOWED_ORIGINS: list = [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
