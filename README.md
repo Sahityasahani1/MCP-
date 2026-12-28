@@ -131,10 +131,13 @@ flowchart TD
 
 ## Production Benchmark Audit Results
 
-Every release is continuously audited against 6 core benchmark test suites:
+Every release is continuously audited against 8 core benchmark test suites:
 
 ```powershell
-# 1. Cloudflare DNS (1.1.1.1 DoH) & Anycast Zone Management Suite
+# 1. Production Readiness, Zero-Burst Worker & Tenant Isolation Suite
+python tests/test_production_readiness.py
+
+# 2. Cloudflare DNS (1.1.1.1 DoH) & Anycast Zone Management Suite
 python tests/test_cloudflare_dns.py
 
 # 2. Cloudflare Edge Caching & High-Concurrency Load Burst Suite

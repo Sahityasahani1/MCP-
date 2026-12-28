@@ -222,6 +222,9 @@ AMRA enforces **6 Global Benchmark Rules (BR-01 through BR-06)** verified by 4 a
 
 ### Running the Complete Benchmark Suite:
 ```powershell
+# 0. Production Readiness, Zero-Burst Worker & Tenant Isolation Suite
+python tests/test_production_readiness.py
+
 # 1. Cloudflare DNS (1.1.1.1 DoH) & Anycast Zone Management Suite
 python tests/test_cloudflare_dns.py
 

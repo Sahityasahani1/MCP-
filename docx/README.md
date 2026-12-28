@@ -131,25 +131,31 @@ flowchart TD
 
 ## Production Benchmark Audit Results
 
-Every release is continuously audited against 6 core benchmark test suites:
+Every release is continuously audited against 8 core benchmark test suites:
 
 ```powershell
-# 1. Cloudflare Edge Caching & High-Concurrency Load Burst Suite
+# 1. Production Readiness, Zero-Burst Worker & Tenant Isolation Suite
+python tests/test_production_readiness.py
+
+# 2. Cloudflare DNS (1.1.1.1 DoH) & Anycast Zone Management Suite
+python tests/test_cloudflare_dns.py
+
+# 2. Cloudflare Edge Caching & High-Concurrency Load Burst Suite
 python tests/test_cloudflare_caching.py
 
-# 2. Multi-Tenant User Database & Authentication Suite
+# 3. Multi-Tenant User Database & Authentication Suite
 python tests/test_auth_database.py
 
-# 3. Multi-Source Literature (arXiv + OpenAlex) & Datasets (Kaggle + HF)
+# 4. Multi-Source Literature (arXiv + OpenAlex) & Datasets (Kaggle + HF)
 python tests/test_multi_source.py
 
-# 4. Phase 1: MCP Server, Cleaning Engine, Caching & Security Suite
+# 5. Phase 1: MCP Server, Cleaning Engine, Caching & Security Suite
 python tests/test_phase1_production.py
 
-# 5. Phase 2: FastAPI Middleware, SSE Streaming & HITL Router Suite
+# 6. Phase 2: FastAPI Middleware, SSE Streaming & HITL Router Suite
 python tests/test_phase2_backend.py
 
-# 6. Phase 4: DevSecOps, Path Fuzzing, Offline Mode & Watchdog Suite
+# 7. Phase 4: DevSecOps, Path Fuzzing, Offline Mode & Watchdog Suite
 python tests/test_phase4_security_devops.py
 ```
 

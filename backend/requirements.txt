@@ -3,7 +3,18 @@ fastapi>=0.115.0
 uvicorn>=0.30.0
 pydantic>=2.0.0
 pydantic-settings>=2.0.0
+email-validator>=2.1.0
 python-dotenv>=1.0.0
+python-multipart>=0.0.9
+httpx>=0.27.0
+PyJWT>=2.8.0
+
+# Distributed Queue, Cache, Postgres & Cloudflare R2 Storage
+redis>=5.0.0
+arq>=0.26.0
+asyncpg>=0.29.0
+boto3>=1.34.0
+openpyxl>=3.1.2
 
 # LLM Providers (Free & Sustainable Options)
 langchain>=0.3.0

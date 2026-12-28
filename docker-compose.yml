@@ -1,6 +1,18 @@
 version: "3.8"
 
 services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
   backend:
     build:
       context: .
@@ -8,14 +20,49 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - MODEL_PROVIDER=gemini
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      - MODEL_PROVIDER=${MODEL_PROVIDER:-gemini}
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - GROQ_API_KEY=${GROQ_API_KEY}
+      - KAGGLE_USERNAME=${KAGGLE_USERNAME}
+      - KAGGLE_KEY=${KAGGLE_KEY}
+      - REDIS_URL=redis://redis:6379/0
+      - DATABASE_URL=${DATABASE_URL:-}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-amra-jwt-production-secret-key-2026-v2}
+      - API_AUTH_KEY=${API_AUTH_KEY:-amra-secret-key-2026}
+      - ALLOW_DEV_OAUTH=${ALLOW_DEV_OAUTH:-true}
+      - MAX_CONCURRENT_PIPELINE_JOBS=${MAX_CONCURRENT_PIPELINE_JOBS:-3}
+      - MAX_JOBS_PER_USER=${MAX_JOBS_PER_USER:-2}
+    volumes:
+      - ./data/raw:/app/data/raw
+      - ./data/sessions:/app/data/sessions
+      - ./data/cache:/app/data/cache
+      - ./processed_data:/app/processed_data
+    mem_limit: 2g
+    cpus: "2.0"
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  pipeline-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    command: ["python", "-m", "arq", "backend.app.worker.arq_pipeline_task"]
+    environment:
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      - REDIS_URL=redis://redis:6379/0
       - KAGGLE_USERNAME=${KAGGLE_USERNAME}
       - KAGGLE_KEY=${KAGGLE_KEY}
     volumes:
       - ./data/raw:/app/data/raw
       - ./processed_data:/app/processed_data
+    mem_limit: 2g
+    cpus: "2.0"
+    depends_on:
+      redis:
+        condition: service_healthy
     restart: unless-stopped
 
   frontend:
@@ -25,7 +72,8 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - NEXT_PUBLIC_API_URL=http://backend:8000
+      - API_PROXY_TARGET=http://backend:8000
+      - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:8000}
     depends_on:
       - backend
     restart: unless-stopped
