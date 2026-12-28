@@ -54,6 +54,25 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
     }
   }, [isOpen, currentSessionId]);
 
+  const handleDeleteSession = async (e: React.MouseEvent, targetSessionId: string) => {
+    e.stopPropagation();
+    const apiBaseUrl = getApiBaseUrl();
+    try {
+      const res = await fetch(`${apiBaseUrl}/api/chat/sessions/${encodeURIComponent(targetSessionId)}`, {
+        method: "DELETE",
+        headers: getAuthHeaders(),
+      });
+      if (res.ok) {
+        setSessions((prev) => prev.filter((s) => s.session_id !== targetSessionId));
+        if (targetSessionId === currentSessionId) {
+          onNewSession();
+        }
+      }
+    } catch (err) {
+      console.warn("Failed to delete session:", err);
+    }
+  };
+
   const formatDate = (timestamp: number) => {
     try {
       const d = new Date(timestamp * 1000);
@@ -133,8 +152,19 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
                       : "bg-white hover:bg-neutral-100 shadow-[2px_2px_0_#000000]"
                   }`}
                 >
-                  <div className="font-bold text-black line-clamp-2 leading-snug">
-                    {s.title}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="font-bold text-black line-clamp-2 leading-snug flex-1">
+                      {s.title}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => handleDeleteSession(e, s.session_id)}
+                      aria-label={`Delete thread ${s.title}`}
+                      title="Delete thread"
+                      className="p-1 border border-black bg-white hover:bg-[#FF0000] hover:text-white shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
                   </div>
                   <div className="flex items-center justify-between text-[10px] font-mono font-bold text-neutral-600 mt-2 pt-1 border-t border-black/30">
                     <span className="flex items-center gap-1">

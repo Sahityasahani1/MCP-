@@ -57,8 +57,9 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
   };
 
   const validateAndSetFile = (f: File) => {
-    if (!f.name.toLowerCase().endsWith(".csv")) {
-      setErrorMessage("Only .csv files are supported for tabular machine learning pipelines.");
+    const allowed = [".csv", ".parquet", ".xlsx", ".jsonl", ".json"];
+    if (!allowed.some((ext) => f.name.toLowerCase().endsWith(ext))) {
+      setErrorMessage("Supported tabular formats: .csv, .parquet, .xlsx, .jsonl, .json.");
       setFile(null);
       return;
     }
@@ -171,19 +172,19 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".csv"
+                accept=".csv,.parquet,.xlsx,.jsonl,.json"
                 className="hidden"
                 onChange={handleFileChange}
               />
               <UploadCloud className="w-12 h-12 mx-auto mb-3 text-black" />
               <p className="font-mono font-black text-sm uppercase tracking-wide">
-                DRAG & DROP CSV FILE HERE
+                DRAG & DROP TABULAR DATASET HERE
               </p>
               <p className="font-mono text-xs text-slate-600 mt-1">
                 or click to browse local filesystem
               </p>
               <div className="mt-3 inline-block font-mono text-[10px] bg-slate-200 border border-black px-2 py-0.5 text-slate-700">
-                MAX 250 MB (.CSV)
+                MAX 250 MB (.CSV / .PARQUET / .XLSX / .JSONL)
               </div>
             </div>
 

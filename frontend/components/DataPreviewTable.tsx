@@ -62,40 +62,59 @@ export const DataPreviewTable: React.FC<DataPreviewProps> = ({ data }) => {
     safeCurrentPage * rowsPerPage
   );
 
-  const scoreBefore = data.stats_before?.health_score || 95.0;
-  const scoreAfter = data.stats_after?.health_score || 99.5;
-  const delta = data.health_score_delta || (scoreAfter - scoreBefore);
+  const scoreBefore = data.stats_before?.health_score ?? 0;
+  const scoreAfter = data.stats_after?.health_score ?? scoreBefore;
+  const delta = data.health_score_delta ?? Number((scoreAfter - scoreBefore).toFixed(1));
   const baseline = data.baseline_benchmark;
   const prefix = data.dataset_name;
 
   const apiBaseUrl = getApiBaseUrl();
-  const [authToken] = useState<string>(() => {
-    if (typeof window !== "undefined") {
-      return localStorage.getItem("amra_auth_token") || process.env.NEXT_PUBLIC_API_KEY || "amra-secret-key-2026";
-    }
-    return process.env.NEXT_PUBLIC_API_KEY || "amra-secret-key-2026";
-  });
+  const authToken =
+    typeof window !== "undefined"
+      ? localStorage.getItem("amra_auth_token") || process.env.NEXT_PUBLIC_API_KEY || "amra-secret-key-2026"
+      : process.env.NEXT_PUBLIC_API_KEY || "amra-secret-key-2026";
   const authParam = `?api_key=${encodeURIComponent(authToken)}`;
 
-  const handleCopyPythonCode = () => {
-    const code = `# =====================================================================
-# AMRA Cleaned Dataset Loader (Zero-Leakage Parquet Partitions)
+  const buildExperimentScript = () => {
+    const target = data.target_column || "target";
+    return `# =====================================================================
+# AMRA Reproducible Experiment Script (Zero-Leakage Parquet Partitions)
 # =====================================================================
 import pandas as pd
+from lightgbm import LGBMClassifier
+from sklearn.metrics import accuracy_score, classification_report
 
-train_file = "processed_data/${prefix}_train.parquet"
-test_file = "processed_data/${prefix}_test.parquet"
+df_train = pd.read_parquet("processed_data/${prefix}_train.parquet")
+df_test = pd.read_parquet("processed_data/${prefix}_test.parquet")
 
-# Load partitioned DataFrames
-df_train = pd.read_parquet(train_file)
-df_test = pd.read_parquet(test_file)
+target_col = "${target}"
+num_cols = [c for c in df_train.columns if c != target_col and pd.api.types.is_numeric_dtype(df_train[c])]
 
-print(f"Loaded {len(df_train):,} training rows and {len(df_test):,} testing rows.")
-print("Features:", list(df_train.columns))
+model = LGBMClassifier(n_estimators=100, max_depth=6, learning_rate=0.05, random_state=42)
+model.fit(df_train[num_cols].fillna(0), df_train[target_col])
+
+preds = model.predict(df_test[num_cols].fillna(0))
+print("Accuracy:", accuracy_score(df_test[target_col], preds))
+print(classification_report(df_test[target_col], preds))
 `;
-    navigator.clipboard.writeText(code);
+  };
+
+  const handleCopyPythonCode = () => {
+    navigator.clipboard.writeText(buildExperimentScript());
     setCopiedPython(true);
     setTimeout(() => setCopiedPython(false), 2500);
+  };
+
+  const handleDownloadScript = () => {
+    const blob = new Blob([buildExperimentScript()], { type: "text/x-python" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${prefix}_baseline_experiment.py`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -428,6 +447,16 @@ print("Features:", list(df_train.columns))
           )}
         </button>
 
+        <button
+          type="button"
+          onClick={handleDownloadScript}
+          aria-label="Download runnable baseline Python script"
+          className="button bg-[#FFFF00] text-black hover:bg-black hover:text-[#FFFF00] px-4 py-2 font-mono font-black uppercase text-xs shadow-[3px_3px_0_#000000] inline-flex items-center gap-1.5 cursor-pointer border-2 border-black"
+        >
+          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>EXPERIMENT .PY</span>
+        </button>
+
         <a
           href={`${apiBaseUrl}/api/data/download/${data.output_filename}${authParam}`}
           download
@@ -438,15 +467,17 @@ print("Features:", list(df_train.columns))
           <span>CLEAN CSV</span>
         </a>
 
-        <a
-          href={`${apiBaseUrl}/api/data/download/${prefix}_cleaned.parquet${authParam}`}
-          download
-          aria-label="Download cleaned Parquet"
-          className="button bg-white text-black hover:bg-[#FFFF00] px-4 py-2 font-black uppercase text-xs shadow-[3px_3px_0_#000000] inline-flex items-center gap-1.5 cursor-pointer border-2 border-black"
-        >
-          <Download className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>FULL PARQUET</span>
-        </a>
+        {data.output_parquet_filepath && (
+          <a
+            href={`${apiBaseUrl}/api/data/download/${prefix}_cleaned.parquet${authParam}`}
+            download
+            aria-label="Download cleaned Parquet"
+            className="button bg-white text-black hover:bg-[#FFFF00] px-4 py-2 font-black uppercase text-xs shadow-[3px_3px_0_#000000] inline-flex items-center gap-1.5 cursor-pointer border-2 border-black"
+          >
+            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>FULL PARQUET</span>
+          </a>
+        )}
 
         {data.train_parquet_filepath && (
           <a

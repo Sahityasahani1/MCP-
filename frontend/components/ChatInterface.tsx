@@ -377,7 +377,7 @@ export const ChatInterface: React.FC = () => {
 
     await consumeSSEStream(
       `${apiBaseUrl}/api/chat/approve`,
-      { approval_token: token, session_id: sessionId, custom_recipe: customRecipe },
+      { approval_token: token, session_id: sessionId, action: "approve", custom_recipe: customRecipe },
       {
         onThought: (t) => setCurrentThought(t),
         onToolResult: (tool, result) => {
@@ -407,6 +407,47 @@ export const ChatInterface: React.FC = () => {
           setIsStreaming(false);
           setCurrentThought(null);
           abortControllerRef.current = null;
+          setActiveError(err);
+        },
+      },
+      controller.signal
+    );
+  };
+
+  const handleRejectPipeline = async (token: string, messageId: string) => {
+    setActiveError(null);
+    setIsStreaming(true);
+    setCurrentThought("CANCELLING PIPELINE EXECUTION...");
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    await consumeSSEStream(
+      `${apiBaseUrl}/api/chat/approve`,
+      { approval_token: token, session_id: sessionId, action: "reject" },
+      {
+        onThought: (t) => setCurrentThought(t),
+        onTextDelta: (text) => {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === messageId
+                ? { ...m, approvalRequest: null, content: (m.content ? m.content + "\n\n" : "") + text }
+                : m
+            )
+          );
+        },
+        onComplete: () => {
+          setIsStreaming(false);
+          setCurrentThought(null);
+          abortControllerRef.current = null;
+        },
+        onError: (err) => {
+          setIsStreaming(false);
+          setCurrentThought(null);
+          abortControllerRef.current = null;
+          setMessages((prev) =>
+            prev.map((m) => (m.id === messageId ? { ...m, approvalRequest: null } : m))
+          );
           setActiveError(err);
         },
       },
@@ -641,6 +682,7 @@ export const ChatInterface: React.FC = () => {
                   <ApprovalPrompt
                     data={msg.approvalRequest}
                     onApprove={(tok, customRecipe) => handleApprovePipeline(tok, msg.id, customRecipe)}
+                    onReject={() => handleRejectPipeline(msg.approvalRequest.approval_token, msg.id)}
                     isLoading={isStreaming}
                   />
                 )}

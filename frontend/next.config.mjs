@@ -4,10 +4,11 @@ const nextConfig = {
   compress: true,
   poweredByHeader: false,
   async rewrites() {
+    const apiTarget = (process.env.API_PROXY_TARGET || "http://127.0.0.1:8000").replace(/\/$/, "");
     return [
       {
         source: "/api/:path*",
-        destination: "http://127.0.0.1:8000/api/:path*", // Proxy to FastAPI
+        destination: `${apiTarget}/api/:path*`, // Proxy to FastAPI
       },
     ];
   },

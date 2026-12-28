@@ -16,10 +16,14 @@ export function getAuthHeaders(): Record<string, string> {
       };
     }
   }
-  const token = process.env.NEXT_PUBLIC_API_KEY || "amra-secret-key-2026";
-  return {
-    "Authorization": `Bearer ${token}`,
-  };
+  const explicitKey = process.env.NEXT_PUBLIC_API_KEY;
+  if (explicitKey) {
+    return { "Authorization": `Bearer ${explicitKey}` };
+  }
+  if (process.env.NODE_ENV !== "production") {
+    return { "Authorization": "Bearer amra-secret-key-2026" };
+  }
+  return {};
 }
 
 export interface SSECallbacks {

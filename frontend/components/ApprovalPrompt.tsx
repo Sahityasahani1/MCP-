@@ -15,6 +15,7 @@ interface ApprovalPromptProps {
       test_size?: number;
       target_column?: string;
       cap_outliers?: boolean;
+      available_columns?: string[];
     };
   };
   onApprove: (token: string, customRecipe?: any) => void;
@@ -169,13 +170,28 @@ export const ApprovalPrompt: React.FC<ApprovalPromptProps> = ({
               <label className="block font-black text-black mb-1">
                 TARGET FEATURE OVERRIDE (OPTIONAL):
               </label>
-              <input
-                type="text"
-                placeholder="Leave blank to auto-detect target column..."
-                value={targetColumn}
-                onChange={(e) => setTargetColumn(e.target.value)}
-                className="w-full bg-white border-2 border-black p-2 font-mono text-xs font-bold outline-none placeholder:text-slate-400"
-              />
+              {data.cleaning_recipe?.available_columns && data.cleaning_recipe.available_columns.length > 0 ? (
+                <select
+                  value={targetColumn}
+                  onChange={(e) => setTargetColumn(e.target.value)}
+                  className="w-full bg-white border-2 border-black p-2 font-mono text-xs font-bold outline-none"
+                >
+                  <option value="">Auto-detect target column</option>
+                  {data.cleaning_recipe.available_columns.map((col) => (
+                    <option key={col} value={col}>
+                      {col}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  placeholder="Leave blank to auto-detect target column..."
+                  value={targetColumn}
+                  onChange={(e) => setTargetColumn(e.target.value)}
+                  className="w-full bg-white border-2 border-black p-2 font-mono text-xs font-bold outline-none placeholder:text-slate-400"
+                />
+              )}
             </div>
 
             {/* Toggle Checkboxes */}
