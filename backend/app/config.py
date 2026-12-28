@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     # Distributed State, Database & Object Storage (Production Scaling)
     DATABASE_URL: str = os.getenv("DATABASE_URL", "")
     REDIS_URL: str = os.getenv("REDIS_URL", "")
+    USE_ARQ_WORKER: bool = os.getenv("USE_ARQ_WORKER", "false").lower() in ("true", "1", "yes")
     R2_ENDPOINT_URL: str = os.getenv("R2_ENDPOINT_URL", "")
     R2_ACCESS_KEY_ID: str = os.getenv("R2_ACCESS_KEY_ID", "")
     R2_SECRET_ACCESS_KEY: str = os.getenv("R2_SECRET_ACCESS_KEY", "")

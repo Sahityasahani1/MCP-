@@ -8,12 +8,14 @@ Provides:
 """
 
 import os
+import base64
 import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any
 import jwt
-from fastapi import Security, HTTPException, status, Query
+from cryptography.fernet import Fernet
+from fastapi import Security, Depends, HTTPException, status, Query
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials, APIKeyHeader
 from .config import settings
 from .db.database import amra_db
@@ -198,3 +200,35 @@ async def verify_api_key(
     """Backward-compatible endpoint verifier that authenticates and returns the caller token."""
     user = await get_current_user(bearer_creds, header_key, query_key)
     return user.get("id", "authenticated")
+
+
+async def require_admin(
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Strict RBAC dependency restricting mutating infrastructure endpoints to admin role."""
+    if current_user.get("role") != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator privileges required for this operation.",
+        )
+    return current_user
+
+
+def _get_fernet() -> Fernet:
+    """Derives a deterministic 32-byte URL-safe Fernet key from JWT_SECRET_KEY."""
+    digest = hashlib.sha256(settings.JWT_SECRET_KEY.encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def encrypt_secret(plaintext: str) -> str:
+    """Encrypts sensitive user BYOK credentials at rest using Fernet AES-128-CBC + HMAC."""
+    if not plaintext:
+        return ""
+    return _get_fernet().encrypt(plaintext.encode("utf-8")).decode("utf-8")
+
+
+def decrypt_secret(ciphertext: str) -> str:
+    """Decrypts stored BYOK credentials."""
+    if not ciphertext:
+        return ""
+    return _get_fernet().decrypt(ciphertext.encode("utf-8")).decode("utf-8")

@@ -20,14 +20,16 @@ from tools.arxiv_tool import search_academic_papers
 from tools.openalex_tool import search_openalex_papers
 from tools.kaggle_tool import find_kaggle_datasets
 from tools.hf_dataset_tool import find_huggingface_datasets
+from tools.pdf_reader_tool import extract_paper_insights
 from ml_research_server import trigger_data_pipeline
-from .factory import get_model_adapter
+from .factory import get_model_adapter, AMRA_TOOLS_DECLARATIONS
 from .memory import session_memory
 from ..config import settings
 from ..queue import state_store
 from ..worker import run_pipeline_isolated
 from ..storage import storage_manager
 from ..db.database import amra_db
+from ..auth import decrypt_secret
 from ..schemas.events import (
     ThoughtEvent,
     ToolStartEvent,
@@ -310,10 +312,37 @@ class AgentOrchestrator:
 
                 yield f"data: {HITLRequiredEvent(dataset_id=target_ds, cleaning_recipe=recipe, approval_token=token).model_dump_json()}\n\n"
 
-            # 4. Synthesize with Sustainable LLM (grounded with retrieved tools context + resilient fallback)
-            adapter = get_model_adapter(provider_override)
+            # Optional PDF Insights extraction when user shares an academic PDF URL or requests paper deep-dive
+            pdf_excerpts: List[Dict[str, Any]] = []
+            pdf_url_match = re.search(r"https://[^\s)>\"]+\.pdf\b", message)
+            target_pdf_urls: List[str] = []
+            if pdf_url_match:
+                target_pdf_urls.append(pdf_url_match.group(0))
+            elif found_papers and any(k in msg_lower for k in ["compare", "methodology", "loss function", "read pdf", "extract from pdf", "deep dive"]):
+                target_pdf_urls = [p["pdf_url"] for p in found_papers[:2] if p.get("pdf_url")]
+
+            if target_pdf_urls:
+                yield f"data: {ThoughtEvent(content='Extracting grounded methodology excerpts from verified academic PDFs...').model_dump_json()}\n\n"
+                pdf_tasks = [asyncio.to_thread(extract_paper_insights, pdf_url=u, focus_query=clean_keywords) for u in target_pdf_urls]
+                pdf_results = await asyncio.gather(*pdf_tasks, return_exceptions=True)
+                for res in pdf_results:
+                    if isinstance(res, dict) and res.get("excerpts"):
+                        pdf_excerpts.append(res)
+
+            # 4. Synthesize with Sustainable LLM (BYOK support + token-by-token streaming + resilient fallback)
+            effective_prov = (provider_override or settings.MODEL_PROVIDER).lower()
+            byok_key = None
+            if user_id and effective_prov in ("gemini", "groq"):
+                try:
+                    enc_key = amra_db.get_user_credential(user_id=user_id, provider=effective_prov)
+                    if enc_key:
+                        byok_key = decrypt_secret(enc_key)
+                except Exception:
+                    byok_key = None
+
+            adapter = get_model_adapter(provider_override, api_key_override=byok_key)
             llm_messages = list(formatted_messages)
-            if found_papers or found_datasets or target_ds:
+            if found_papers or found_datasets or target_ds or pdf_excerpts:
                 grounded_notes = [
                     "You are AMRA (Autonomous ML Research Agent). Base your answer strictly on these verified tool results (never invent URLs or metrics):"
                 ]
@@ -324,6 +353,9 @@ class AgentOrchestrator:
                             for p in found_papers[:5]
                         )
                     )
+                if pdf_excerpts:
+                    for pe in pdf_excerpts:
+                        grounded_notes.append(f"PDF Excerpts ({pe.get('pdf_url')}): " + " | ".join(pe.get("excerpts", [])[:2]))
                 if found_datasets:
                     grounded_notes.append(
                         "Datasets: " + "; ".join(
@@ -335,41 +367,47 @@ class AgentOrchestrator:
                     grounded_notes.append(f"HITL Pipeline authorization proposed for dataset: {target_ds}")
                 llm_messages = [{"role": "system", "content": "\n".join(grounded_notes)}] + llm_messages
 
+            streamed_chunks: List[str] = []
+            llm_meta: Optional[Dict[str, Any]] = None
             try:
-                llm_result = await adapter.generate_response(messages=llm_messages)
+                async for ev in adapter.generate_stream(messages=llm_messages, tools_manifest=AMRA_TOOLS_DECLARATIONS):
+                    if ev.get("type") == "delta" and ev.get("content"):
+                        chunk = ev["content"]
+                        streamed_chunks.append(chunk)
+                        yield f"data: {TextDeltaEvent(content=chunk).model_dump_json()}\n\n"
+                    elif ev.get("type") == "meta":
+                        llm_meta = ev
             except Exception as llm_exc:
-                fallback_parts = []
-                if found_papers:
-                    fallback_parts.append(f"retrieved {len(found_papers)} academic paper(s)")
-                if found_datasets:
-                    fallback_parts.append(f"sourced {len(found_datasets)} dataset(s)")
-                if target_ds:
-                    fallback_parts.append(f"prepared HITL cleaning authorization for `{target_ds}`")
-                summary = (
-                    f"AMRA {' and '.join(fallback_parts)}."
-                    if fallback_parts
-                    else "AMRA completed tool evaluation."
-                )
-                llm_result = {
-                    "text": f"{summary} (Note: live LLM synthesis fell back gracefully: {str(llm_exc)[:120]})",
+                llm_meta = {
                     "provider": f"{(provider_override or 'llm')}_fallback",
                     "model": getattr(adapter, "model_name", "fallback"),
                     "prompt_tokens": 0,
                     "completion_tokens": 0,
                     "cost_usd": 0.00,
+                    "text": f"Tool evaluation complete (live LLM synthesis fell back gracefully: {str(llm_exc)[:120]}).",
                 }
 
-            # 5. Yield Text Delta
-            assistant_text = llm_result.get("text", "")
-            if not assistant_text and (found_papers or found_datasets):
-                sources_p = sorted(list({p.get('source', 'arXiv') for p in found_papers}))
-                sources_d = sorted(list({d.get('source', 'Kaggle') for d in found_datasets}))
-                p_text = f"{len(found_papers)} academic papers ({', '.join(sources_p)})" if found_papers else ""
-                d_text = f"{len(found_datasets)} datasets ({', '.join(sources_d)})" if found_datasets else ""
-                summary_parts = [p for p in [p_text, d_text] if p]
-                assistant_text = f"I discovered and verified {' and '.join(summary_parts)} matching your research hypothesis."
+            assistant_text = "".join(streamed_chunks).strip()
+            if not assistant_text:
+                if llm_meta and llm_meta.get("text"):
+                    assistant_text = llm_meta["text"]
+                elif found_papers or found_datasets:
+                    sources_p = sorted(list({p.get("source", "arXiv") for p in found_papers}))
+                    sources_d = sorted(list({d.get("source", "Kaggle") for d in found_datasets}))
+                    p_text = f"{len(found_papers)} academic papers ({', '.join(sources_p)})" if found_papers else ""
+                    d_text = f"{len(found_datasets)} datasets ({', '.join(sources_d)})" if found_datasets else ""
+                    summary_parts = [p for p in [p_text, d_text] if p]
+                    assistant_text = f"I discovered and verified {' and '.join(summary_parts)} matching your research hypothesis."
+                else:
+                    assistant_text = "AMRA completed analysis."
+                yield f"data: {TextDeltaEvent(content=assistant_text).model_dump_json()}\n\n"
 
-            yield f"data: {TextDeltaEvent(content=assistant_text).model_dump_json()}\n\n"
+            llm_result = llm_meta or {
+                "provider": provider_override or settings.MODEL_PROVIDER,
+                "model": getattr(adapter, "model_name", "unknown"),
+                "prompt_tokens": 0,
+                "completion_tokens": len(assistant_text) // 4,
+            }
 
             # 6. Yield Cost Audit Event ($0.00 proof)
             yield f"data: {CostAuditEvent(provider=llm_result['provider'], model=llm_result['model'], prompt_tokens=llm_result['prompt_tokens'], completion_tokens=llm_result['completion_tokens']).model_dump_json()}\n\n"

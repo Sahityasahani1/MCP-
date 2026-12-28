@@ -9,8 +9,9 @@ Supports:
 import json
 import time
 import asyncio
+import secrets
 from collections import defaultdict, deque
-from typing import Dict, Any, Optional, Tuple
+from typing import Dict, Any, Optional, Tuple, AsyncGenerator
 from .config import settings
 
 try:
@@ -19,6 +20,15 @@ try:
 except ImportError:
     redis = None
     HAS_REDIS = False
+
+try:
+    from arq import create_pool
+    from arq.connections import RedisSettings
+    HAS_ARQ = True
+except ImportError:
+    create_pool = None
+    RedisSettings = None
+    HAS_ARQ = False
 
 
 class DistributedStateManager:
@@ -36,6 +46,7 @@ class DistributedStateManager:
         # Local fallbacks
         self.pending_approvals: Dict[str, Dict[str, Any]] = {}
         self.oauth_states: Dict[str, Dict[str, Any]] = {}
+        self.download_tickets: Dict[str, Dict[str, Any]] = {}
         self._rate_buckets: Dict[str, deque] = defaultdict(deque)
         self._active_user_jobs: Dict[str, int] = defaultdict(int)
         self._global_semaphore: Optional[asyncio.Semaphore] = None
@@ -111,6 +122,69 @@ class DistributedStateManager:
             except Exception:
                 pass
         return local_val
+
+    # =========================================================================
+    # SINGLE-USE DOWNLOAD TICKETS (Replaces JWT/API Keys in URL Query Strings)
+    # =========================================================================
+
+    def create_download_ticket(self, user_id: str, role: str, filename: str, ttl_seconds: int = 60) -> str:
+        ticket = f"dl_tkt_{secrets.token_urlsafe(24)}"
+        now = time.time()
+        payload = {
+            "user_id": user_id,
+            "role": role,
+            "filename": filename,
+            "expires_at": now + ttl_seconds,
+        }
+        # Cleanup expired local tickets
+        for k in [k for k, v in self.download_tickets.items() if v["expires_at"] < now]:
+            self.download_tickets.pop(k, None)
+        self.download_tickets[ticket] = payload
+        if self._redis:
+            try:
+                self._redis.setex(f"amra:dl_ticket:{ticket}", ttl_seconds, json.dumps(payload))
+            except Exception:
+                pass
+        return ticket
+
+    def pop_download_ticket(self, ticket: str) -> Optional[Dict[str, Any]]:
+        val = self.download_tickets.pop(ticket, None)
+        if self._redis:
+            try:
+                raw = self._redis.getdel(f"amra:dl_ticket:{ticket}")
+                if raw and val is None:
+                    val = json.loads(raw)
+            except Exception:
+                pass
+        if val and val.get("expires_at", 0) < time.time():
+            return None
+        return val
+
+    # =========================================================================
+    # DISTRIBUTED ARQ ENQUEUE & PUBSUB HELPERS
+    # =========================================================================
+
+    @property
+    def arq_enabled(self) -> bool:
+        return bool(HAS_ARQ and settings.REDIS_URL and self._redis)
+
+    def publish_job_event(self, job_id: str, event_payload: Dict[str, Any]) -> None:
+        if self._redis:
+            try:
+                self._redis.publish(f"amra:job_events:{job_id}", json.dumps(event_payload))
+            except Exception:
+                pass
+
+    async def enqueue_arq_job(self, task_name: str, payload: Dict[str, Any]) -> Optional[str]:
+        """Enqueues a job into Redis ARQ pool when configured."""
+        if not self.arq_enabled or not create_pool or not RedisSettings:
+            return None
+        pool = await create_pool(RedisSettings.from_dsn(settings.REDIS_URL))
+        try:
+            job = await pool.enqueue_job(task_name, payload)
+            return job.job_id if job else None
+        finally:
+            await pool.aclose()
 
     # =========================================================================
     # RATE LIMITING & ANTI-BURST PIPELINE QUOTAS

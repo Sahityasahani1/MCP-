@@ -105,7 +105,7 @@ async def readiness_check():
     payload = {
         "status": "ready" if overall_ok else "degraded",
         "checks": {
-            "database": {"healthy": db_ok, "backend": "postgres" if settings.DATABASE_URL else "sqlite_wal"},
+            "database": {"healthy": db_ok, "backend": amra_db.get_backend_name()},
             "state_queue": state_status,
             "storage": storage_status,
         },

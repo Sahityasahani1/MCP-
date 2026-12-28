@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 
 from ..dns import cloudflare_dns, VALID_RECORD_TYPES
-from ..auth import verify_api_key
+from ..auth import require_admin
 from ..cache import apply_edge_cache_headers
 
 router = APIRouter(prefix="/api/dns", tags=["Cloudflare DNS & 1.1.1.1 DoH"])
@@ -74,7 +74,7 @@ async def query_dns_doh(req: DNSQueryRequest):
 @router.post("/records", status_code=status.HTTP_201_CREATED)
 async def create_dns_record(
     req: CreateDNSRecordRequest,
-    auth_token: str = Depends(verify_api_key),
+    admin_user: Dict[str, Any] = Depends(require_admin),
 ):
     """Creates a new DNS record in the Cloudflare Zone (Authenticated)."""
     clean_type = req.type.strip().upper()
@@ -103,7 +103,7 @@ async def create_dns_record(
 async def toggle_record_proxy(
     record_id: str,
     req: ToggleProxyRequest,
-    auth_token: str = Depends(verify_api_key),
+    admin_user: Dict[str, Any] = Depends(require_admin),
 ):
     """Toggles Cloudflare orange cloud proxy status (Proxied vs DNS-only) on a record."""
     try:
@@ -124,7 +124,7 @@ async def toggle_record_proxy(
 @router.delete("/records/{record_id}")
 async def delete_dns_record(
     record_id: str,
-    auth_token: str = Depends(verify_api_key),
+    admin_user: Dict[str, Any] = Depends(require_admin),
 ):
     """Deletes a DNS record from the Cloudflare Zone (Authenticated)."""
     success = await cloudflare_dns.delete_zone_record(record_id)

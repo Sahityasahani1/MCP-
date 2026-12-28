@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
 from ..cache import app_cache, apply_edge_cache_headers
-from ..auth import verify_api_key
+from ..auth import require_admin
 
 router = APIRouter(prefix="/api/cache", tags=["Cloudflare Edge & Caching"])
 
@@ -45,7 +45,7 @@ async def get_cache_telemetry(response: Response):
 @router.post("/purge")
 async def purge_cache(
     req: Optional[CachePurgeRequest] = None,
-    auth_token: str = Depends(verify_api_key),
+    admin_user: Dict[str, Any] = Depends(require_admin),
 ):
     """Purges entries from the in-memory cache to handle immediate refreshes."""
     prefix = req.prefix if req else None

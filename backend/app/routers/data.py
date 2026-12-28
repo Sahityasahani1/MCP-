@@ -3,13 +3,14 @@
 import re
 import secrets
 import pandas as pd
-from fastapi import APIRouter, HTTPException, UploadFile, File, Depends, Response, status
+from fastapi import APIRouter, HTTPException, UploadFile, File, Depends, Response, Security, Query, status
 from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, APIKeyHeader
 from pathlib import Path
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 
 from ..config import settings
-from ..auth import get_current_user
+from ..auth import get_current_user, bearer_scheme, api_key_header
 from ..cache import app_cache, apply_edge_cache_headers
 from ..db.database import amra_db
 from ..storage import storage_manager
@@ -88,18 +89,60 @@ async def list_processed_files(
     return payload
 
 
-@router.get("/download/{filename}")
-async def download_file(
+@router.post("/download-ticket/{filename}")
+async def issue_download_ticket(
     filename: str,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Safely downloads a cleaned dataset file belonging to the authenticated user."""
-    # 1. Regex validation against path traversal characters, directory separators, and disallowed extensions
+    """Mints a single-use 60-second download ticket bound to user_id & filename (keeps JWTs out of URLs)."""
     if not SAFE_FILENAME_REGEX.match(filename) or ".." in filename or "/" in filename or "\\" in filename:
         raise HTTPException(status_code=400, detail="Invalid filename format or disallowed extension.")
 
     user_id = current_user.get("id", "usr_default_dev")
-    is_admin = current_user.get("role") == "admin"
+    role = current_user.get("role", "user")
+    is_admin = role == "admin"
+
+    artifact = amra_db.get_user_artifact_by_filename(user_id=user_id, filename=filename)
+    file_path = storage_manager.resolve_download_path(filename=filename, user_id=user_id, is_admin=is_admin)
+    if not file_path and artifact:
+        candidate = (settings.DATA_PROCESSED_DIR.resolve() / filename).resolve()
+        if settings.DATA_PROCESSED_DIR.resolve() in candidate.parents and candidate.exists():
+            file_path = candidate
+
+    if not artifact and (not file_path or not file_path.exists()):
+        raise HTTPException(status_code=404, detail="File not found or access denied.")
+
+    ticket = state_store.create_download_ticket(user_id=user_id, role=role, filename=filename, ttl_seconds=60)
+    return {
+        "ticket": ticket,
+        "expires_in_seconds": 60,
+        "download_url": f"/api/data/download/{filename}?ticket={ticket}",
+    }
+
+
+@router.get("/download/{filename}")
+async def download_file(
+    filename: str,
+    ticket: Optional[str] = Query(None, description="Single-use 60s download ticket"),
+    bearer_creds: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
+    header_key: Optional[str] = Security(api_key_header),
+    query_key: Optional[str] = Query(None, alias="api_key"),
+):
+    """Safely downloads a cleaned dataset file using a single-use ticket or Bearer auth."""
+    # 1. Regex validation against path traversal characters, directory separators, and disallowed extensions
+    if not SAFE_FILENAME_REGEX.match(filename) or ".." in filename or "/" in filename or "\\" in filename:
+        raise HTTPException(status_code=400, detail="Invalid filename format or disallowed extension.")
+
+    if ticket:
+        ticket_info = state_store.pop_download_ticket(ticket)
+        if not ticket_info or ticket_info.get("filename") != filename:
+            raise HTTPException(status_code=401, detail="Invalid or expired download ticket.")
+        user_id = ticket_info["user_id"]
+        is_admin = ticket_info.get("role") == "admin"
+    else:
+        current_user = await get_current_user(bearer_creds=bearer_creds, header_key=header_key, query_key=query_key)
+        user_id = current_user.get("id", "usr_default_dev")
+        is_admin = current_user.get("role") == "admin"
 
     # 2. Check R2 object storage first if user owns an artifact
     artifact = amra_db.get_user_artifact_by_filename(user_id=user_id, filename=filename)
@@ -120,6 +163,34 @@ async def download_file(
 
     media_type = "text/csv" if filename.endswith(".csv") else "application/octet-stream"
     return FileResponse(path=file_path, filename=filename, media_type=media_type)
+
+
+@router.delete("/processed/{filename}")
+async def delete_processed_file(
+    filename: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Deletes a processed dataset artifact owned by the current authenticated user."""
+    if not SAFE_FILENAME_REGEX.match(filename) or ".." in filename or "/" in filename or "\\" in filename:
+        raise HTTPException(status_code=400, detail="Invalid filename format.")
+
+    user_id = current_user.get("id", "usr_default_dev")
+    is_admin = current_user.get("role") == "admin"
+
+    file_path = storage_manager.resolve_download_path(filename=filename, user_id=user_id, is_admin=is_admin)
+    deleted_db = amra_db.delete_user_artifact(user_id=user_id, filename=filename)
+
+    if file_path and file_path.exists():
+        file_path.unlink(missing_ok=True)
+        deleted_disk = True
+    else:
+        deleted_disk = False
+
+    if not deleted_db and not deleted_disk:
+        raise HTTPException(status_code=404, detail="Artifact not found or access denied.")
+
+    app_cache.delete(f"data:processed_file_list:{user_id}")
+    return {"status": "deleted", "filename": filename}
 
 
 @router.post("/upload")

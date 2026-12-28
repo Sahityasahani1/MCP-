@@ -27,6 +27,8 @@ from ..auth import (
     verify_password,
     create_access_token,
     get_current_user,
+    encrypt_secret,
+    decrypt_secret,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
@@ -127,6 +129,52 @@ async def login_user(req: UserLoginRequest):
 async def get_current_user_profile(user: Dict[str, Any] = Depends(get_current_user)):
     """Returns the authenticated user's profile and session metadata."""
     return {"user": user}
+
+
+class BYOKCredentialRequest(BaseModel):
+    provider: str = Field(..., description="One of: gemini, groq, kaggle_username, kaggle_key, hf_token")
+    api_key: str = Field(..., min_length=4, max_length=512, description="Secret credential value (encrypted at rest)")
+
+
+ALLOWED_BYOK_PROVIDERS = {"gemini", "groq", "kaggle_username", "kaggle_key", "hf_token"}
+
+
+@router.get("/credentials")
+async def list_byok_credentials(user: Dict[str, Any] = Depends(get_current_user)):
+    """Lists configured BYOK credential providers for the current user (values are never returned)."""
+    user_id = user.get("id", "usr_default_dev")
+    return {"credentials": amra_db.list_user_credentials(user_id)}
+
+
+@router.put("/credentials")
+async def save_byok_credential(
+    req: BYOKCredentialRequest,
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Stores an encrypted personal API key / token (BYOK) bound to the authenticated user."""
+    prov = req.provider.strip().lower()
+    if prov not in ALLOWED_BYOK_PROVIDERS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported credential provider '{req.provider}'. Allowed: {sorted(list(ALLOWED_BYOK_PROVIDERS))}",
+        )
+    user_id = user.get("id", "usr_default_dev")
+    encrypted = encrypt_secret(req.api_key.strip())
+    amra_db.upsert_user_credential(user_id=user_id, provider=prov, encrypted_value=encrypted)
+    return {"status": "saved", "provider": prov}
+
+
+@router.delete("/credentials/{provider}")
+async def delete_byok_credential(
+    provider: str,
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Removes a stored personal BYOK credential."""
+    user_id = user.get("id", "usr_default_dev")
+    deleted = amra_db.delete_user_credential(user_id=user_id, provider=provider)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Credential not found.")
+    return {"status": "deleted", "provider": provider.lower()}
 
 
 # =============================================================================

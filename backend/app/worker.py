@@ -84,4 +84,24 @@ async def run_pipeline_isolated(
 
 async def arq_pipeline_task(ctx: Dict[str, Any], job_payload: Dict[str, Any]) -> Dict[str, Any]:
     """ARQ worker task entrypoint for distributed Redis worker deployments."""
-    return await run_pipeline_isolated(**job_payload)
+    from .queue import state_store
+
+    job_id = job_payload.pop("job_id", None)
+    if job_id:
+        state_store.publish_job_event(job_id, {"type": "thought", "content": f"Remote ARQ worker picked up job {job_id}..."})
+    try:
+        res = await run_pipeline_isolated(**job_payload)
+        if job_id:
+            state_store.publish_job_event(job_id, {"type": "done", "result": res})
+        return res
+    except Exception as exc:
+        if job_id:
+            state_store.publish_job_event(job_id, {"type": "error", "error_message": str(exc)})
+        raise
+
+
+class WorkerSettings:
+    """ARQ Worker configuration: run via `arq backend.app.worker.WorkerSettings`."""
+    functions = [arq_pipeline_task]
+    job_timeout = 120
+    max_jobs = 4
