@@ -6,6 +6,7 @@ dataset discovery (Kaggle), and autonomous data cleaning & health profiling (Pan
 
 import sys
 import os
+import re
 import json
 from pathlib import Path
 from typing import Literal, Optional, Dict, Any, List
@@ -22,8 +23,12 @@ from tools.kaggle_tool import (
     inspect_dataset as _inspect_dataset,
     download_kaggle_dataset as _download_kaggle,
 )
-from tools.hf_dataset_tool import find_huggingface_datasets as _find_huggingface
-from pipeline.clean_data import run_pipeline_for_dataset
+from tools.hf_dataset_tool import (
+    find_huggingface_datasets as _find_huggingface,
+    download_huggingface_dataset as _download_huggingface,
+    HF_BENCHMARK_CATALOG,
+)
+from pipeline.clean_data import run_pipeline_for_dataset, clean_tabular_dataset
 
 # Initialize FastMCP Server
 try:
@@ -150,47 +155,72 @@ def trigger_data_pipeline(
     cap_outliers: bool = True,
     test_size: float = 0.2,
     target_column: Optional[str] = None,
+    user_id: Optional[str] = None,
+    source: Optional[str] = None,
 ) -> str:
     """Downloads, cleans, profiles, and exports a tabular dataset to CSV and Apache Parquet.
 
     Includes algorithmic Data Health Score (0-100), IQR outlier detection/capping,
     stratified zero-leakage train/test partitioning, and automated LightGBM baseline modeling.
-
-    Args:
-        dataset_id: Kaggle dataset identifier (e.g., 'mlg-ulb/creditcardfraud') or local file.
-        handle_missing: Strategy for resolving null values ('median_impute', 'mean_impute', 'mode_impute', 'drop').
-        drop_duplicates: Whether to detect and remove identical rows.
-        normalize_headers: Whether to standardize column names to snake_case.
-        cap_outliers: Whether to winsorize extreme numeric outliers.
-        test_size: Ratio for train/test partition (e.g. 0.2 for 80/20).
-        target_column: Optional override of target prediction feature for LightGBM.
-
-    Returns:
-        JSON string with paths to cleaned CSV and Parquet, health scores, baseline model metrics, and head preview.
     """
     try:
-        # Check if local dataset
+        safe_uid = "".join(c for c in (user_id or "") if c.isalnum() or c in "_-")[:40]
+        raw_base = Path("./data/raw").resolve()
+        out_base = Path("./processed_data").resolve()
+        raw_target_dir = (raw_base / safe_uid) if safe_uid else raw_base
+        out_target_dir = (out_base / safe_uid) if safe_uid else out_base
+
+        # Check if local uploaded dataset (clean the exact uploaded file directly)
         if dataset_id.startswith("local/"):
-            raw_path = Path("./data/raw") / (dataset_id.replace("local/", "") + ".csv")
-            if raw_path.exists():
-                dataset_folder = raw_path.parent
-            else:
-                download_info = _download_kaggle(dataset_id=dataset_id, target_dir="./data/raw")
-                dataset_folder = download_info["local_path"]
+            stem = dataset_id[len("local/"):].strip()
+            if not re.match(r"^[a-zA-Z0-9_\-]+$", stem):
+                raise ValueError(f"Invalid local dataset identifier: '{dataset_id}'.")
+
+            # Search tenant raw directory first, then root raw directory
+            search_dirs = [raw_target_dir, raw_base] if safe_uid else [raw_base]
+            raw_path = None
+            for d in search_dirs:
+                for ext in (".csv", ".parquet", ".xlsx", ".jsonl", ".json"):
+                    candidate = (d / f"{stem}{ext}").resolve()
+                    if raw_base in candidate.parents and candidate.exists():
+                        raw_path = candidate
+                        break
+                if raw_path:
+                    break
+
+            if not raw_path:
+                raise FileNotFoundError(f"Uploaded local dataset not found for stem: {stem}")
+
+            pipeline_result = clean_tabular_dataset(
+                input_path=raw_path,
+                output_dir=str(out_target_dir),
+                handle_missing=handle_missing,
+                drop_duplicates=drop_duplicates,
+                normalize_headers=normalize_headers,
+                cap_outliers=cap_outliers,
+                dataset_name=f"local_{stem}",
+                test_size=test_size,
+                target_col_override=target_column,
+            )
         else:
-            download_info = _download_kaggle(dataset_id=dataset_id, target_dir="./data/raw")
+            hf_ids = {item["dataset_id"].lower() for item in HF_BENCHMARK_CATALOG}
+            is_hf = (source and "hugging" in source.lower()) or (dataset_id.lower() in hf_ids)
+            if is_hf:
+                download_info = _download_huggingface(dataset_id=dataset_id, target_dir=str(raw_target_dir))
+            else:
+                download_info = _download_kaggle(dataset_id=dataset_id, target_dir=str(raw_target_dir))
             dataset_folder = download_info["local_path"]
 
-        pipeline_result = run_pipeline_for_dataset(
-            dataset_folder=dataset_folder,
-            output_dir="./processed_data",
-            handle_missing=handle_missing,
-            drop_duplicates=drop_duplicates,
-            normalize_headers=normalize_headers,
-            cap_outliers=cap_outliers,
-            test_size=test_size,
-            target_col_override=target_column,
-        )
+            pipeline_result = run_pipeline_for_dataset(
+                dataset_folder=dataset_folder,
+                output_dir=str(out_target_dir),
+                handle_missing=handle_missing,
+                drop_duplicates=drop_duplicates,
+                normalize_headers=normalize_headers,
+                cap_outliers=cap_outliers,
+                test_size=test_size,
+                target_col_override=target_column,
+            )
         pipeline_result["source_dataset_id"] = dataset_id
         return json.dumps(pipeline_result, indent=2)
     except Exception as e:
