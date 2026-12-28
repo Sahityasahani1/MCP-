@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, Suspense } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Brain,
@@ -143,12 +144,12 @@ function LoginContent() {
     <div className="min-h-screen bg-white text-black p-4 md:p-8 flex flex-col justify-between font-sans">
       {/* Top Header */}
       <header className="max-w-md w-full mx-auto flex items-center justify-between pb-6">
-        <a
+        <Link
           href="/"
           className="inline-flex items-center gap-2 px-3 py-1.5 bg-white text-black border-4 border-black shadow-[4px_4px_0_#000000] font-mono text-xs font-black uppercase hover:bg-[#FFFF00] transition-transform active:translate-x-1 active:translate-y-1"
         >
           <ArrowLeft className="w-4 h-4" /> BACK TO WORKSPACE
-        </a>
+        </Link>
         <div className="flex items-center gap-2">
           <div className="w-3 h-3 bg-[#00FF00] border-2 border-black animate-pulse" />
           <span className="font-mono text-xs font-black uppercase">DB CONNECTED</span>

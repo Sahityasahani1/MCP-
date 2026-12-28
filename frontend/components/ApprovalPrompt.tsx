@@ -62,17 +62,18 @@ export const ApprovalPrompt: React.FC<ApprovalPromptProps> = ({
   };
 
   return (
-    <div className="bg-[#FF0000] text-black border-4 border-black p-5 md:p-6 my-4 shadow-[8px_8px_0_#000000]">
-      {/* Warning Header */}
-      <div className="flex items-center justify-between bg-black text-white px-3 py-1.5 font-mono font-black text-xs md:text-sm border-2 border-black shadow-[3px_3px_0_#000000] uppercase">
+    <div className="bg-white text-black border-4 border-black my-4 shadow-[8px_8px_0_#000000]">
+      {/* Warning Header Banner */}
+      <div className="flex items-center justify-between bg-[#FF0000] text-white px-4 py-2.5 font-mono font-black text-xs md:text-sm border-b-4 border-black uppercase">
         <div className="flex items-center gap-2">
           <ShieldAlert className="w-5 h-5 text-[#FFFF00]" aria-hidden="true" />
-          <span>PIPELINE AUTHORIZATION</span>
+          <span>HUMAN-IN-THE-LOOP PIPELINE AUTHORIZATION</span>
         </div>
-        <span className="text-[10px] bg-slate-800 text-slate-300 px-1.5 py-0.5 font-mono">
+        <span className="text-[10px] bg-black text-slate-200 px-2 py-0.5 font-mono">
           TOKEN: {data.approval_token.substring(0, 16)}
         </span>
       </div>
+      <div className="p-5">
 
       <div className="flex items-center gap-2 my-2.5 text-xs font-mono font-black text-black">
         <Terminal className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -231,6 +232,15 @@ export const ApprovalPrompt: React.FC<ApprovalPromptProps> = ({
       </div>
 
       {/* Action Buttons */}
+      {isLoading && (
+        <div className="mt-3 p-2.5 bg-[#FFFF00]/30 border-2 border-black font-mono text-[11px] font-black uppercase grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+          <span className="bg-[#00FF00] px-1.5 py-0.5 border border-black">1. INGEST</span>
+          <span className="bg-[#00FFFF] px-1.5 py-0.5 border border-black">2. 80/20 SPLIT</span>
+          <span className="bg-white px-1.5 py-0.5 border border-black">3. CLEAN + IQR</span>
+          <span className="bg-white px-1.5 py-0.5 border border-black">4. LIGHTGBM + PARQUET</span>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row items-center gap-3 mt-4">
         <button
           onClick={handleApproveClick}
@@ -241,7 +251,7 @@ export const ApprovalPrompt: React.FC<ApprovalPromptProps> = ({
           {isLoading ? (
             <>
               <Cpu className="w-4 h-4 animate-spin" aria-hidden="true" />
-              <span>EXECUTING LOCAL PIPELINE...</span>
+              <span>EXECUTING ISOLATED PIPELINE...</span>
             </>
           ) : (
             <>
@@ -262,6 +272,7 @@ export const ApprovalPrompt: React.FC<ApprovalPromptProps> = ({
             ABORT
           </button>
         )}
+      </div>
       </div>
     </div>
   );

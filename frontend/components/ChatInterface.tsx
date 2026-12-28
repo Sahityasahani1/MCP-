@@ -1,27 +1,27 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
+import Link from "next/link";
 import {
   Send,
   Sparkles,
   Brain,
   Cpu,
   Database,
-  ShieldCheck,
   DollarSign,
-  RefreshCw,
   Square,
   AlertTriangle,
   X,
-  ArrowRight,
   Flame,
   History,
-  FileDown,
   UploadCloud,
-  User,
   LogOut,
   LogIn,
   Cloud,
+  KeyRound,
+  ArrowDown,
+  ChevronDown,
+  CheckCircle2,
 } from "lucide-react";
 import { consumeSSEStream, getApiBaseUrl, getAuthHeaders } from "../lib/sse-client";
 import { PaperCard } from "./PaperCard";
@@ -31,6 +31,8 @@ import { DataPreviewTable } from "./DataPreviewTable";
 import { SessionSidebar } from "./SessionSidebar";
 import { DossierExport } from "./DossierExport";
 import { FileUploadModal } from "./FileUploadModal";
+import { MarkdownRenderer } from "./MarkdownRenderer";
+import { HealthBadge } from "./HealthBadge";
 
 interface Message {
   id: string;
@@ -91,6 +93,15 @@ export const ChatInterface: React.FC = () => {
   const [activeError, setActiveError] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
+  const [paperSourceFilter, setPaperSourceFilter] = useState<"ALL" | "ARXIV" | "OPENALEX">("ALL");
+  const [paperSort, setPaperSort] = useState<"citations" | "recent">("citations");
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
+
+  const showToast = (msg: string, isError: boolean = false) => {
+    setToast({ msg, isError });
+    setTimeout(() => setToast(null), 3500);
+  };
 
   const [sessionId, setSessionId] = useState<string>(() => {
     if (typeof window !== "undefined") {
@@ -100,6 +111,7 @@ export const ChatInterface: React.FC = () => {
     return `sess_${Math.random().toString(36).substring(2, 10)}`;
   });
 
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -114,7 +126,6 @@ export const ChatInterface: React.FC = () => {
         });
         if (res.ok) {
           const data = await res.json();
-          // If developer default or real user, set
           setCurrentUser(data.user);
         } else {
           if (res.status === 401 && typeof window !== "undefined") {
@@ -134,7 +145,8 @@ export const ChatInterface: React.FC = () => {
       localStorage.removeItem("amra_auth_token");
     }
     setCurrentUser(null);
-    window.location.reload();
+    handleNewSession();
+    showToast("Signed out cleanly.");
   };
 
   useEffect(() => {
@@ -143,8 +155,23 @@ export const ChatInterface: React.FC = () => {
     }
   }, [sessionId]);
 
+  const handleScroll = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowJumpToLatest(distFromBottom > 160);
+  };
+
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
+    const el = scrollContainerRef.current;
+    if (!el) {
+      messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
+      return;
+    }
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distFromBottom < 160) {
+      messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
+    }
   }, [messages, currentThought]);
 
   // Dynamic Browser Tab Title Indicator
@@ -462,9 +489,23 @@ export const ChatInterface: React.FC = () => {
         currentSessionId={sessionId}
         onSelectSession={loadSession}
         onNewSession={handleNewSession}
+        onNotify={showToast}
         isOpen={sidebarOpen}
         onToggle={() => setSidebarOpen((prev) => !prev)}
       />
+
+      {/* Floating Toast Feedback */}
+      {toast && (
+        <div
+          role="status"
+          className={`fixed bottom-24 right-6 z-50 border-4 border-black px-4 py-2.5 shadow-[6px_6px_0_#000000] font-mono text-xs font-black uppercase flex items-center gap-2 ${
+            toast.isError ? "bg-[#FF0000] text-white" : "bg-[#00FF00] text-black"
+          }`}
+        >
+          {toast.isError ? <AlertTriangle className="w-4 h-4 shrink-0" /> : <CheckCircle2 className="w-4 h-4 shrink-0" />}
+          <span>{toast.msg}</span>
+        </div>
+      )}
 
       {/* Brutalist Top Header */}
       <header className="flex flex-col md:flex-row md:items-center justify-between pb-4 border-b-4 border-black gap-4">
@@ -490,7 +531,7 @@ export const ChatInterface: React.FC = () => {
             <span className="hidden lg:inline text-[9px] bg-black text-[#00FF00] px-1 font-mono">^U</span>
           </button>
 
-          <a
+          <Link
             href="/cloudflare"
             className="p-2.5 bg-white text-black border-4 border-black shadow-[4px_4px_0_#000000] hover:bg-[#FF8000] hover:text-black flex items-center gap-1.5 font-mono text-xs font-black uppercase cursor-pointer"
             aria-label="Cloudflare Pages & Edge Caching"
@@ -498,7 +539,17 @@ export const ChatInterface: React.FC = () => {
           >
             <Cloud className="w-5 h-5" aria-hidden="true" />
             <span className="hidden xl:inline">EDGE CACHE</span>
-          </a>
+          </Link>
+
+          <Link
+            href="/settings"
+            className="p-2.5 bg-white text-black border-4 border-black shadow-[4px_4px_0_#000000] hover:bg-[#00FFFF] hover:text-black flex items-center gap-1.5 font-mono text-xs font-black uppercase cursor-pointer"
+            aria-label="Account BYOK Keys & Dataset Artifacts"
+            title="BYOK Keys & Processed Artifacts"
+          >
+            <KeyRound className="w-5 h-5" aria-hidden="true" />
+            <span className="hidden xl:inline">SETTINGS</span>
+          </Link>
 
           <div className="p-2.5 bg-[#FFFF00] text-black border-4 border-black shadow-[4px_4px_0_#000000]">
             <Brain className="w-7 h-7" aria-hidden="true" />
@@ -569,16 +620,24 @@ export const ChatInterface: React.FC = () => {
               </button>
             </div>
           ) : (
-            <a
+            <Link
               href="/login"
               className="px-3 py-2 bg-[#00FF00] text-black border-4 border-black shadow-[4px_4px_0_#000000] hover:bg-black hover:text-[#00FF00] font-mono text-xs font-black uppercase flex items-center gap-1.5 cursor-pointer transition-transform active:translate-x-1 active:translate-y-1"
             >
               <LogIn className="w-4 h-4" />
               <span>SIGN IN</span>
-            </a>
+            </Link>
           )}
         </div>
       </header>
+
+      {/* Live Connection & Provider Telemetry Strip */}
+      <div className="py-2 border-b-2 border-black/15 flex flex-wrap items-center justify-between gap-2">
+        <HealthBadge activeProvider={provider} />
+        <div className="font-mono text-[10px] font-bold uppercase text-slate-600 hidden sm:block">
+          TIP: CTRL+K TO FOCUS PROMPT • CTRL+U TO UPLOAD DATASET
+        </div>
+      </div>
 
       {/* Dismissible Error Alert Banner */}
       {activeError && (
@@ -600,9 +659,25 @@ export const ChatInterface: React.FC = () => {
         </div>
       )}
 
-      {/* Message Stream */}
-      <div className="flex-1 overflow-y-auto my-4 space-y-5 pr-1">
-        {messages.map((msg) => (
+      {/* Message Stream (Smart Non-Hijacking Scroll) */}
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto my-4 space-y-5 pr-1 relative"
+      >
+        {messages.map((msg) => {
+          const rawPapers = msg.papers || [];
+          const filteredPapers = rawPapers
+            .filter((p: any) => {
+              if (paperSourceFilter === "ALL") return true;
+              return (p.source || "arXiv").toUpperCase() === paperSourceFilter;
+            })
+            .sort((a: any, b: any) => {
+              if (paperSort === "citations") return (b.citation_count || 0) - (a.citation_count || 0);
+              return (b.published || "").localeCompare(a.published || "");
+            });
+
+          return (
           <div
             key={msg.id}
             className={`flex flex-col ${
@@ -630,29 +705,73 @@ export const ChatInterface: React.FC = () => {
             ) : (
               /* Assistant Message */
               <div className="w-full max-w-5xl bg-white border-4 border-black p-5 md:p-6 shadow-[8px_8px_0_#000000] text-black">
-                <div className="mb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                   <span className="mono text-[10px] uppercase tracking-widest text-black bg-[#FFFF00] border-2 border-black px-2 py-0.5 inline-block font-black shadow-[2px_2px_0_#000000]">
                     AMRA
                   </span>
+
+                  {msg.thoughts && msg.thoughts.length > 0 && (
+                    <details className="text-[11px] font-mono">
+                      <summary className="cursor-pointer bg-slate-100 hover:bg-[#00FFFF] border-2 border-black px-2.5 py-0.5 font-black uppercase inline-flex items-center gap-1 select-none">
+                        <span>AGENT TRACE ({msg.thoughts.length} STEPS)</span>
+                        <ChevronDown className="w-3 h-3" />
+                      </summary>
+                      <div className="mt-2 p-2.5 bg-slate-50 border-2 border-black space-y-1 text-slate-800 max-w-xl">
+                        {msg.thoughts.map((t, idx) => (
+                          <div key={idx} className="text-[11px]">
+                            <span className="font-black text-black">{idx + 1}.</span> {t}
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
                 </div>
 
-                {/* Text Content */}
-                {msg.content && (
-                  <div className="text-sm font-bold text-black leading-relaxed whitespace-pre-wrap">
-                    {msg.content}
-                  </div>
-                )}
+                {/* Rendered Markdown Content */}
+                {msg.content && <MarkdownRenderer content={msg.content} />}
 
-                {/* arXiv Papers Cards */}
-                {msg.papers && msg.papers.length > 0 && (
+                {/* arXiv & OpenAlex Papers Cards with Filter/Sort */}
+                {rawPapers.length > 0 && (
                   <div className="mt-5 pt-4 border-t-4 border-black">
-                    <h3 className="text-xs font-black uppercase text-black bg-[#FFFF00] border-2 border-black px-2.5 py-1 inline-flex items-center gap-1.5 shadow-[2px_2px_0_#000000] mb-3">
-                      <Sparkles className="w-4 h-4" aria-hidden="true" />
-                      RESEARCH PAPERS ({msg.papers.length})
-                    </h3>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                      <h3 className="text-xs font-black uppercase text-black bg-[#FFFF00] border-2 border-black px-2.5 py-1 inline-flex items-center gap-1.5 shadow-[2px_2px_0_#000000]">
+                        <Sparkles className="w-4 h-4" aria-hidden="true" />
+                        RESEARCH PAPERS ({filteredPapers.length}/{rawPapers.length})
+                      </h3>
+
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] font-black">
+                        {(["ALL", "ARXIV", "OPENALEX"] as const).map((src) => (
+                          <button
+                            key={src}
+                            type="button"
+                            onClick={() => setPaperSourceFilter(src)}
+                            className={`px-2 py-0.5 border-2 border-black uppercase cursor-pointer ${
+                              paperSourceFilter === src ? "bg-black text-white" : "bg-white hover:bg-[#FFFF00]"
+                            }`}
+                          >
+                            {src}
+                          </button>
+                        ))}
+                        <select
+                          aria-label="Sort papers"
+                          value={paperSort}
+                          onChange={(e) => setPaperSort(e.target.value as "citations" | "recent")}
+                          className="border-2 border-black bg-white px-2 py-0.5 font-mono text-[10px] font-black uppercase cursor-pointer"
+                        >
+                          <option value="citations">SORT: CITATIONS</option>
+                          <option value="recent">SORT: NEWEST</option>
+                        </select>
+                      </div>
+                    </div>
                     <div className="grid-brut">
-                      {msg.papers.map((p: any) => (
-                        <PaperCard key={p.id} paper={p} />
+                      {filteredPapers.map((p: any) => (
+                        <PaperCard
+                          key={p.id}
+                          paper={p}
+                          onAnalyzePdf={(paper) =>
+                            executeQuery(`Extract and analyze methodology, datasets, and metrics from ${paper.pdf_url}`)
+                          }
+                        />
                       ))}
                     </div>
                   </div>
@@ -692,7 +811,7 @@ export const ChatInterface: React.FC = () => {
                   <DataPreviewTable data={msg.pipelineResult} />
                 )}
 
-                {/* Research Dossier Export Bar (Markdown & BibTeX) */}
+                {/* Research Dossier Export Bar (Markdown & BibTeX & Notebook) */}
                 <DossierExport
                   sessionId={sessionId}
                   papers={msg.papers}
@@ -715,7 +834,8 @@ export const ChatInterface: React.FC = () => {
               </div>
             )}
           </div>
-        ))}
+          );
+        })}
 
         {/* Live Thought Indicator */}
         {currentThought && (
@@ -730,6 +850,19 @@ export const ChatInterface: React.FC = () => {
         )}
         <div ref={messagesEndRef} />
       </div>
+
+      {/* Floating Jump to Latest button when user scrolls up */}
+      {showJumpToLatest && (
+        <div className="flex justify-center mb-2">
+          <button
+            type="button"
+            onClick={() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" })}
+            className="px-3 py-1 bg-black text-[#FFFF00] border-2 border-black font-mono text-[11px] font-black uppercase shadow-[3px_3px_0_#000000] inline-flex items-center gap-1 cursor-pointer hover:bg-[#0000FF] hover:text-white"
+          >
+            <ArrowDown className="w-3.5 h-3.5" /> JUMP TO LATEST
+          </button>
+        </div>
+      )}
 
       {/* Starter Suggestion Chips (Available When Idle) */}
       {!isStreaming && messages.length <= 2 && (

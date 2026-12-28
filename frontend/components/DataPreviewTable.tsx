@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
-import { Download, Check, Activity, FileSpreadsheet, Zap, Target, BarChart2, Search, X, ChevronLeft, ChevronRight, Code } from "lucide-react";
-import { getApiBaseUrl } from "../lib/sse-client";
+import { Download, Check, Activity, FileSpreadsheet, Zap, Target, BarChart2, Search, X, ChevronLeft, ChevronRight, Code, AlertTriangle } from "lucide-react";
+import { getApiBaseUrl, getAuthHeaders } from "../lib/sse-client";
 
 interface DataPreviewProps {
   data: {
@@ -16,7 +16,10 @@ interface DataPreviewProps {
     target_column?: string;
     baseline_benchmark?: {
       status?: string;
+      task_type?: string;
       target_column?: string;
+      leakage_warnings?: Array<{ feature: string; correlation: number; warning: string }>;
+      constant_columns?: string[];
       metrics?: Record<string, any>;
       top_features?: Array<{ feature: string; importance_score: number }>;
     };
@@ -69,11 +72,47 @@ export const DataPreviewTable: React.FC<DataPreviewProps> = ({ data }) => {
   const prefix = data.dataset_name;
 
   const apiBaseUrl = getApiBaseUrl();
-  const authToken =
-    typeof window !== "undefined"
-      ? localStorage.getItem("amra_auth_token") || process.env.NEXT_PUBLIC_API_KEY || "amra-secret-key-2026"
-      : process.env.NEXT_PUBLIC_API_KEY || "amra-secret-key-2026";
-  const authParam = `?api_key=${encodeURIComponent(authToken)}`;
+  const [downloadingFile, setDownloadingFile] = useState<string | null>(null);
+
+  const handleSecureDownload = async (filename: string) => {
+    setDownloadingFile(filename);
+    try {
+      const res = await fetch(`${apiBaseUrl}/api/data/download-ticket/${encodeURIComponent(filename)}`, {
+        method: "POST",
+        headers: getAuthHeaders(),
+      });
+      if (res.ok) {
+        const dataTicket = await res.json();
+        const url = `${apiBaseUrl}${dataTicket.download_url}`;
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      } else {
+        // Fallback header-authenticated fetch blob download
+        const blobRes = await fetch(`${apiBaseUrl}/api/data/download/${encodeURIComponent(filename)}`, {
+          headers: getAuthHeaders(),
+        });
+        if (blobRes.ok) {
+          const blob = await blobRes.blob();
+          const blobUrl = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = blobUrl;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(blobUrl);
+        }
+      }
+    } catch (e) {
+      console.warn("Download failed:", e);
+    } finally {
+      setDownloadingFile(null);
+    }
+  };
 
   const buildExperimentScript = () => {
     const target = data.target_column || "target";
@@ -366,24 +405,61 @@ print(classification_report(df_test[target_col], preds))
                 <BarChart2 className="w-4 h-4 text-[#0000FF]" />
                 <span>MODEL: {baseline.metrics?.algorithm || "LightGBM Classifier"}</span>
               </div>
-              <div className="flex items-center gap-2 text-xs font-mono font-bold">
-                {baseline.metrics?.roc_auc && (
+              <div className="flex flex-wrap items-center gap-2 text-xs font-mono font-bold">
+                {baseline.metrics?.roc_auc !== undefined && (
                   <span className="bg-[#00FF00] text-black px-2 py-1 border-2 border-black shadow-[2px_2px_0_#000000]">
                     ROC-AUC: {baseline.metrics.roc_auc}
                   </span>
                 )}
-                {baseline.metrics?.accuracy && (
+                {baseline.metrics?.pr_auc !== undefined && (
+                  <span className="bg-[#00FFFF] text-black px-2 py-1 border-2 border-black shadow-[2px_2px_0_#000000]">
+                    PR-AUC: {baseline.metrics.pr_auc}
+                  </span>
+                )}
+                {baseline.metrics?.accuracy !== undefined && (
                   <span className="bg-[#FFFF00] text-black px-2 py-1 border-2 border-black shadow-[2px_2px_0_#000000]">
                     ACCURACY: {baseline.metrics.accuracy}
                   </span>
                 )}
-                {baseline.metrics?.f1_weighted && (
+                {baseline.metrics?.f1_weighted !== undefined && (
                   <span className="bg-white text-black px-2 py-1 border-2 border-black shadow-[2px_2px_0_#000000]">
                     F1: {baseline.metrics.f1_weighted}
                   </span>
                 )}
+                {baseline.metrics?.r2 !== undefined && (
+                  <span className="bg-[#00FF00] text-black px-2 py-1 border-2 border-black shadow-[2px_2px_0_#000000]">
+                    R2: {baseline.metrics.r2}
+                  </span>
+                )}
+                {baseline.metrics?.rmse !== undefined && (
+                  <span className="bg-[#FFFF00] text-black px-2 py-1 border-2 border-black shadow-[2px_2px_0_#000000]">
+                    RMSE: {baseline.metrics.rmse}
+                  </span>
+                )}
+                {baseline.metrics?.mae !== undefined && (
+                  <span className="bg-white text-black px-2 py-1 border-2 border-black shadow-[2px_2px_0_#000000]">
+                    MAE: {baseline.metrics.mae}
+                  </span>
+                )}
               </div>
             </div>
+
+            {((baseline.leakage_warnings && baseline.leakage_warnings.length > 0) ||
+              (baseline.constant_columns && baseline.constant_columns.length > 0)) && (
+              <div className="p-3 bg-[#FFFF00]/30 border-2 border-black font-mono text-xs space-y-1">
+                {baseline.leakage_warnings?.map((lw, i) => (
+                  <div key={i} className="flex items-center gap-1.5 font-bold text-black">
+                    <AlertTriangle className="w-3.5 h-3.5 text-[#FF0000] shrink-0" />
+                    <span>LEAKAGE WARNING ({lw.feature}): {lw.warning}</span>
+                  </div>
+                ))}
+                {baseline.constant_columns && baseline.constant_columns.length > 0 && (
+                  <div className="font-bold text-slate-800">
+                    CONSTANT COLUMNS EXCLUDED: {baseline.constant_columns.join(", ")}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Top 5 Feature Importances */}
             <div>
@@ -457,50 +533,54 @@ print(classification_report(df_test[target_col], preds))
           <span>EXPERIMENT .PY</span>
         </button>
 
-        <a
-          href={`${apiBaseUrl}/api/data/download/${data.output_filename}${authParam}`}
-          download
+        <button
+          type="button"
+          onClick={() => handleSecureDownload(data.output_filename)}
+          disabled={downloadingFile === data.output_filename}
           aria-label={`Download cleaned CSV ${data.output_filename}`}
           className="button button--blue px-4 py-2 font-black uppercase text-xs shadow-[3px_3px_0_#000000] inline-flex items-center gap-1.5 cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" aria-hidden="true" />
           <span>CLEAN CSV</span>
-        </a>
+        </button>
 
         {data.output_parquet_filepath && (
-          <a
-            href={`${apiBaseUrl}/api/data/download/${prefix}_cleaned.parquet${authParam}`}
-            download
+          <button
+            type="button"
+            onClick={() => handleSecureDownload(`${prefix}_cleaned.parquet`)}
+            disabled={downloadingFile === `${prefix}_cleaned.parquet`}
             aria-label="Download cleaned Parquet"
             className="button bg-white text-black hover:bg-[#FFFF00] px-4 py-2 font-black uppercase text-xs shadow-[3px_3px_0_#000000] inline-flex items-center gap-1.5 cursor-pointer border-2 border-black"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             <span>FULL PARQUET</span>
-          </a>
+          </button>
         )}
 
         {data.train_parquet_filepath && (
-          <a
-            href={`${apiBaseUrl}/api/data/download/${prefix}_train.parquet${authParam}`}
-            download
+          <button
+            type="button"
+            onClick={() => handleSecureDownload(`${prefix}_train.parquet`)}
+            disabled={downloadingFile === `${prefix}_train.parquet`}
             aria-label="Download Train Parquet"
             className="button button--green px-4 py-2 font-black uppercase text-xs shadow-[3px_3px_0_#000000] inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             <span>TRAIN PARQUET (80%)</span>
-          </a>
+          </button>
         )}
 
         {data.test_parquet_filepath && (
-          <a
-            href={`${apiBaseUrl}/api/data/download/${prefix}_test.parquet${authParam}`}
-            download
+          <button
+            type="button"
+            onClick={() => handleSecureDownload(`${prefix}_test.parquet`)}
+            disabled={downloadingFile === `${prefix}_test.parquet`}
             aria-label="Download Test Parquet"
             className="button bg-[#FF00FF] text-black px-4 py-2 font-black uppercase text-xs shadow-[3px_3px_0_#000000] inline-flex items-center gap-1.5 cursor-pointer border-2 border-black"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             <span>TEST PARQUET (20%)</span>
-          </a>
+          </button>
         )}
       </div>
     </div>

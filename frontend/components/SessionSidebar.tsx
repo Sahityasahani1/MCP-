@@ -15,6 +15,7 @@ interface SessionSidebarProps {
   currentSessionId: string;
   onSelectSession: (sessionId: string) => void;
   onNewSession: () => void;
+  onNotify?: (message: string, isError?: boolean) => void;
   isOpen: boolean;
   onToggle: () => void;
 }
@@ -23,6 +24,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
   currentSessionId,
   onSelectSession,
   onNewSession,
+  onNotify,
   isOpen,
   onToggle,
 }) => {
@@ -64,12 +66,15 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
       });
       if (res.ok) {
         setSessions((prev) => prev.filter((s) => s.session_id !== targetSessionId));
+        onNotify?.("Research thread deleted.");
         if (targetSessionId === currentSessionId) {
           onNewSession();
         }
+      } else {
+        onNotify?.("Failed to delete thread.", true);
       }
-    } catch (err) {
-      console.warn("Failed to delete session:", err);
+    } catch {
+      onNotify?.("Network error while deleting thread.", true);
     }
   };
 

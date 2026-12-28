@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import {
   Cloud,
   Zap,
@@ -338,12 +339,12 @@ export default function CloudflareCachePage() {
       {/* Top Header */}
       <header className="max-w-6xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between pb-6 border-b-4 border-black gap-4 mb-6">
         <div className="flex items-center gap-3">
-          <a
+          <Link
             href="/"
             className="p-2.5 bg-white text-black border-4 border-black shadow-[4px_4px_0_#000000] font-mono text-xs font-black uppercase hover:bg-[#FFFF00] flex items-center gap-2 cursor-pointer transition-transform active:translate-x-1 active:translate-y-1"
           >
             <ArrowLeft className="w-4 h-4" /> WORKSPACE
-          </a>
+          </Link>
 
           <div className="p-2.5 bg-[#FF8000] text-black border-4 border-black shadow-[4px_4px_0_#000000]">
             <Cloud className="w-6 h-6 text-black" />

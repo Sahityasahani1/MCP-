@@ -134,6 +134,61 @@ export const DossierExport: React.FC<DossierExportProps> = ({
     setTimeout(() => setCopiedBib(false), 2000);
   };
 
+  const handleDownloadNotebook = () => {
+    const prefix = pipelineResult?.dataset_name || "dataset";
+    const targetCol = pipelineResult?.target_column || "target";
+    const taskType = pipelineResult?.baseline_benchmark?.task_type || "classification";
+    const modelImport =
+      taskType === "regression"
+        ? "from lightgbm import LGBMRegressor as ModelCls\nfrom sklearn.metrics import mean_squared_error, r2_score"
+        : "from lightgbm import LGBMClassifier as ModelCls\nfrom sklearn.metrics import accuracy_score, classification_report";
+    const evalBlock =
+      taskType === "regression"
+        ? `print("RMSE:", mean_squared_error(df_test["${targetCol}"], preds) ** 0.5)\nprint("R2:", r2_score(df_test["${targetCol}"], preds))`
+        : `print("Accuracy:", accuracy_score(df_test["${targetCol}"], preds))\nprint(classification_report(df_test["${targetCol}"], preds))`;
+
+    const cells: any[] = [
+      {
+        cell_type: "markdown",
+        metadata: {},
+        source: generateMarkdown().split("\n").map((l) => l + "\n"),
+      },
+      {
+        cell_type: "code",
+        execution_count: null,
+        metadata: {},
+        outputs: [],
+        source: [
+          "import pandas as pd\n",
+          `${modelImport}\n\n`,
+          `df_train = pd.read_parquet("processed_data/${prefix}_train.parquet")\n`,
+          `df_test = pd.read_parquet("processed_data/${prefix}_test.parquet")\n`,
+          `num_cols = [c for c in df_train.columns if c != "${targetCol}" and pd.api.types.is_numeric_dtype(df_train[c])]\n`,
+          "model = ModelCls(n_estimators=100, random_state=42)\n",
+          `model.fit(df_train[num_cols].fillna(0), df_train["${targetCol}"])\n`,
+          "preds = model.predict(df_test[num_cols].fillna(0))\n",
+          evalBlock,
+        ],
+      },
+    ];
+    const notebook = {
+      nbformat: 4,
+      nbformat_minor: 5,
+      metadata: {
+        kernelspec: { display_name: "Python 3", language: "python", name: "python3" },
+        language_info: { name: "python", version: "3.11" },
+      },
+      cells,
+    };
+    const blob = new Blob([JSON.stringify(notebook, null, 2)], { type: "application/x-ipynb+json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `AMRA_Experiment_${sessionId}.ipynb`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const hasData = (papers && papers.length > 0) || (datasets && datasets.length > 0) || pipelineResult;
   if (!hasData) return null;
 
@@ -152,6 +207,15 @@ export const DossierExport: React.FC<DossierExportProps> = ({
         >
           <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
           <span>DOSSIER (.MD)</span>
+        </button>
+
+        <button
+          onClick={handleDownloadNotebook}
+          className="bg-white text-black hover:bg-black hover:text-[#FFFF00] px-3 py-1.5 border-2 border-black shadow-[2px_2px_0_#000000] inline-flex items-center gap-1.5 cursor-pointer transition-none"
+          aria-label="Download Jupyter Notebook experiment"
+        >
+          <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>NOTEBOOK (.IPYNB)</span>
         </button>
 
         {papers && papers.length > 0 && (

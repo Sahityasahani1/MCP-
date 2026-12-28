@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { BookOpen, FileText, ExternalLink, Calendar, Users, Award, BookmarkCheck, Copy, Check } from "lucide-react";
+import { BookOpen, FileText, ExternalLink, Calendar, Users, Award, BookmarkCheck, Copy, Check, Sparkles } from "lucide-react";
 
 interface PaperProps {
   paper: {
@@ -15,9 +15,10 @@ interface PaperProps {
     citation_count?: number | null;
     doi?: string;
   };
+  onAnalyzePdf?: (paper: any) => void;
 }
 
-export const PaperCard: React.FC<PaperProps> = ({ paper }) => {
+export const PaperCard: React.FC<PaperProps> = ({ paper, onAnalyzePdf }) => {
   const [copiedCite, setCopiedCite] = useState(false);
   const sourceName = (paper.source || "arXiv").toUpperCase();
   const isArxiv = sourceName === "ARXIV";
@@ -46,9 +47,9 @@ ${doiLine}  url       = {${paper.pdf_url}}
   };
 
   return (
-    <div className="bg-[#FFFF00] text-black border-4 border-black p-4 my-2 shadow-[6px_6px_0_#000000]">
-      {/* Top Meta Bar */}
-      <div className="flex items-start justify-between gap-2 flex-wrap">
+    <div className="bg-white text-black border-4 border-black my-2 shadow-[6px_6px_0_#000000] flex flex-col justify-between">
+      {/* Accent Header Strip */}
+      <div className="bg-[#FFFF00] px-4 py-2.5 border-b-4 border-black flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 flex-wrap">
           <div className="bg-white text-black border-2 border-black font-mono font-black text-xs px-2.5 py-0.5 inline-flex items-center gap-1.5 shadow-[2px_2px_0_#000000]">
             <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
@@ -70,17 +71,17 @@ ${doiLine}  url       = {${paper.pdf_url}}
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
             onClick={handleCopyCitation}
             aria-label={`Copy BibTeX citation for ${paper.title}`}
-            className="bg-black text-white hover:bg-white hover:text-black text-xs font-mono font-black uppercase px-2.5 py-1 border-2 border-black shadow-[2px_2px_0_#000000] inline-flex items-center gap-1 transition-none cursor-pointer"
+            className="bg-black text-white hover:bg-white hover:text-black text-[11px] font-mono font-black uppercase px-2 py-1 border-2 border-black shadow-[2px_2px_0_#000000] inline-flex items-center gap-1 cursor-pointer"
           >
             {copiedCite ? (
               <>
                 <Check className="w-3 h-3 text-[#00FF00]" aria-hidden="true" />
-                <span className="text-[#00FF00]">COPIED!</span>
+                <span className="text-[#00FF00]">COPIED</span>
               </>
             ) : (
               <>
@@ -96,7 +97,7 @@ ${doiLine}  url       = {${paper.pdf_url}}
               target="_blank"
               rel="noopener noreferrer"
               aria-label={`Open DOI link for ${paper.title}`}
-              className="bg-white text-black text-xs font-black uppercase px-2.5 py-1 border-2 border-black shadow-[2px_2px_0_#000000] hover:bg-[#FF00FF] hover:text-white inline-flex items-center gap-1 transition-none"
+              className="bg-white text-black text-[11px] font-black uppercase px-2 py-1 border-2 border-black shadow-[2px_2px_0_#000000] hover:bg-[#FF00FF] inline-flex items-center gap-1"
             >
               <span>DOI</span>
               <ExternalLink className="w-3 h-3" aria-hidden="true" />
@@ -109,42 +110,57 @@ ${doiLine}  url       = {${paper.pdf_url}}
               target="_blank"
               rel="noopener noreferrer"
               aria-label={`Open verified PDF for ${paper.title}`}
-              className="button button--blue text-xs font-black uppercase px-3 py-1 border-2 border-black shadow-[3px_3px_0_#000000] inline-flex items-center gap-1.5 cursor-pointer"
+              className="button button--blue text-[11px] font-black uppercase px-2.5 py-1 border-2 border-black shadow-[2px_2px_0_#000000] inline-flex items-center gap-1 cursor-pointer"
             >
-              <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+              <FileText className="w-3 h-3" aria-hidden="true" />
               <span>PDF</span>
-              <ExternalLink className="w-3 h-3 ml-0.5" aria-hidden="true" />
+              <ExternalLink className="w-2.5 h-2.5" aria-hidden="true" />
             </a>
           )}
         </div>
       </div>
 
-      {/* Paper Title */}
-      <h4 className="text-black font-black text-base uppercase leading-snug mt-3">
-        {paper.title}
-      </h4>
+      {/* Crisp Readable Card Body */}
+      <div className="p-4 flex-1 flex flex-col justify-between">
+        <div>
+          <h4 className="text-black font-black text-base leading-snug">
+            {paper.title}
+          </h4>
 
-      {/* Authors and Published Date */}
-      <div className="flex flex-wrap items-center gap-4 text-xs font-mono font-bold uppercase text-black mt-2.5">
-        <div className="flex items-center gap-1.5">
-          <Users className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>
-            {paper.authors.slice(0, 3).join(", ")}
-            {paper.authors.length > 3 ? " ET AL." : ""}
-          </span>
+          <div className="flex flex-wrap items-center gap-3 text-xs font-mono font-bold uppercase text-slate-700 mt-2">
+            <div className="flex items-center gap-1.5">
+              <Users className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>
+                {paper.authors.slice(0, 3).join(", ")}
+                {paper.authors.length > 3 ? " ET AL." : ""}
+              </span>
+            </div>
+            {paper.published && (
+              <div className="flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{paper.published}</span>
+              </div>
+            )}
+          </div>
+
+          <p className="text-xs font-medium text-slate-800 mt-3 leading-relaxed bg-slate-50 p-3 border-2 border-black">
+            {paper.summary}
+          </p>
         </div>
-        {paper.published && (
-          <div className="flex items-center gap-1.5">
-            <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{paper.published}</span>
+
+        {onAnalyzePdf && isSafeUrl(paper.pdf_url) && (
+          <div className="mt-3 pt-2.5 border-t-2 border-black/15">
+            <button
+              type="button"
+              onClick={() => onAnalyzePdf(paper)}
+              className="w-full py-1.5 px-3 bg-[#00FFFF] hover:bg-black hover:text-[#00FFFF] text-black border-2 border-black font-mono text-[11px] font-black uppercase shadow-[2px_2px_0_#000000] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>EXTRACT METHODS &amp; METRICS FROM PDF</span>
+            </button>
           </div>
         )}
       </div>
-
-      {/* Abstract */}
-      <p className="text-xs font-bold text-black mt-3 leading-relaxed bg-white p-3 border-2 border-black shadow-[3px_3px_0_#000000]">
-        {paper.summary}
-      </p>
     </div>
   );
 };

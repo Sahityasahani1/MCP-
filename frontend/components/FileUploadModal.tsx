@@ -107,6 +107,23 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
     }
   };
 
+  const handleLoadSampleChurn = async () => {
+    // Generate realistic 120-row sample CSV cleanly in-browser for zero-friction onboarding
+    const rows = ["customer_id,tenure_months,monthly_charges,contract_type,churn"];
+    const contracts = ["Month-to-month", "One year", "Two year"];
+    for (let i = 1; i <= 120; i++) {
+      const tenure = (i * 7) % 72 + 1;
+      const charge = i % 15 === 0 ? "" : (25 + ((i * 19) % 95)).toFixed(2);
+      const contract = contracts[i % 3];
+      const churn = tenure < 15 && i % 3 === 0 ? 1 : 0;
+      rows.push(`CUST_${i},${tenure},${charge},${contract},${churn}`);
+    }
+    const blob = new Blob([rows.join("\n")], { type: "text/csv" });
+    const sampleFile = new File([blob], "sample_customer_churn.csv", { type: "text/csv" });
+    setFile(sampleFile);
+    setErrorMessage(null);
+  };
+
   const handleReset = () => {
     setFile(null);
     setUploadResult(null);
@@ -211,7 +228,17 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
             )}
 
             {/* Upload Action Button */}
-            <div className="mt-6 flex justify-end gap-3">
+            <div className="mt-6 flex flex-wrap justify-between items-center gap-3">
+              <button
+                type="button"
+                onClick={handleLoadSampleChurn}
+                disabled={isUploading}
+                className="px-3 py-2 bg-[#FFFF00] text-black border-2 border-black font-mono font-black text-xs uppercase hover:bg-black hover:text-[#FFFF00] cursor-pointer"
+              >
+                ⚡ LOAD SAMPLE CHURN CSV
+              </button>
+
+              <div className="flex gap-3">
               <button
                 type="button"
                 onClick={() => {
@@ -235,11 +262,12 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                   </>
                 ) : (
                   <>
-                    <span>UPLOAD CSV</span>
+                    <span>UPLOAD DATASET</span>
                     <ArrowRight className="w-4 h-4" />
                   </>
                 )}
               </button>
+              </div>
             </div>
           </div>
         ) : (
