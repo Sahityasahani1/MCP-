@@ -49,7 +49,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.backend
-    command: ["python", "-m", "arq", "backend.app.worker.arq_pipeline_task"]
+    command: ["arq", "backend.app.worker.WorkerSettings"]
     environment:
       - ENVIRONMENT=${ENVIRONMENT:-development}
       - REDIS_URL=redis://redis:6379/0

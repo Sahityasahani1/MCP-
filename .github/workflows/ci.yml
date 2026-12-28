@@ -47,6 +47,9 @@ jobs:
     - name: Run Production Readiness & Zero-Burst Isolation Benchmark
       run: python tests/test_production_readiness.py
 
+    - name: Run Roadmap Phases 1-4 Security, ML & Streaming Benchmark
+      run: python tests/test_roadmap_phases.py
+
   frontend-build:
     runs-on: ubuntu-latest
 
