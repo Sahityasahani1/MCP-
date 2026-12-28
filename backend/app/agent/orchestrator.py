@@ -5,9 +5,11 @@ import secrets
 import asyncio
 import re
 import time
-from typing import AsyncGenerator, Dict, Any, Optional
+import uuid
+from typing import AsyncGenerator, Dict, Any, Optional, List
 from pathlib import Path
 import sys
+import pandas as pd
 
 # Ensure mcp_server is reachable
 MCP_DIR = Path(__file__).resolve().parent.parent.parent.parent / "mcp_server"
@@ -21,6 +23,11 @@ from tools.hf_dataset_tool import find_huggingface_datasets
 from ml_research_server import trigger_data_pipeline
 from .factory import get_model_adapter
 from .memory import session_memory
+from ..config import settings
+from ..queue import state_store
+from ..worker import run_pipeline_isolated
+from ..storage import storage_manager
+from ..db.database import amra_db
 from ..schemas.events import (
     ThoughtEvent,
     ToolStartEvent,
@@ -32,8 +39,40 @@ from ..schemas.events import (
     ErrorEvent,
 )
 
-# Active pending approval tokens: token -> metadata
-PENDING_APPROVALS: Dict[str, Dict[str, Any]] = {}
+# Active pending approval tokens (shared with distributed state_store)
+PENDING_APPROVALS: Dict[str, Dict[str, Any]] = state_store.pending_approvals
+
+
+def _inspect_local_schema(dataset_id: str, user_id: Optional[str]) -> Dict[str, Any]:
+    """Quickly inspects header columns of an uploaded local dataset for schema-aware HITL prompts."""
+    if not dataset_id.startswith("local/"):
+        return {}
+    stem = dataset_id[len("local/"):].strip()
+    if not re.match(r"^[a-zA-Z0-9_\-]+$", stem):
+        return {}
+    raw_base = settings.DATA_RAW_DIR.resolve()
+    search_dirs: List[Path] = []
+    if user_id:
+        search_dirs.append(storage_manager.get_user_raw_dir(user_id))
+    search_dirs.append(raw_base)
+    for d in search_dirs:
+        for ext in (".csv", ".parquet", ".xlsx", ".jsonl", ".json"):
+            cand = (d / f"{stem}{ext}").resolve()
+            if raw_base in cand.parents and cand.exists():
+                try:
+                    if ext == ".csv":
+                        df = pd.read_csv(cand, nrows=20)
+                    elif ext == ".parquet":
+                        df = pd.read_parquet(cand).head(20)
+                    elif ext == ".xlsx":
+                        df = pd.read_excel(cand, nrows=20)
+                    else:
+                        df = pd.read_json(cand, lines=(ext == ".jsonl")).head(20)
+                    cols = [str(c) for c in df.columns[:50]]
+                    return {"available_columns": cols}
+                except Exception:
+                    return {}
+    return {}
 
 QUERY_ACRONYMS: Dict[str, str] = {
     "gnn": "graph neural network",
@@ -135,8 +174,12 @@ class AgentOrchestrator:
                 ]
             )
 
-            # Check for academic literature intent (only if not a pure meta inquiry)
-            is_academic = not is_meta_inquiry and (
+            # Check if user explicitly referenced an uploaded local dataset (e.g., local/my_file)
+            local_match = re.search(r"\blocal/([a-zA-Z0-9_\-]+)\b", message)
+            local_dataset_id = f"local/{local_match.group(1)}" if local_match else None
+
+            # Check for academic literature intent (only if not a pure meta inquiry or pure local CSV clean)
+            is_academic = not is_meta_inquiry and not local_dataset_id and (
                 any(w in msg_lower for w in ["paper", "arxiv", "openalex", "literature", "algorithm", "research", "recent", "sota", "citation"])
                 or (len(history) <= 1 and len(clean_keywords.split()) >= 1 and not any(w in msg_lower for w in ["hi", "hello", "hey", "test"]))
             )
@@ -172,8 +215,8 @@ class AgentOrchestrator:
                 yield f"data: {ToolResultEvent(tool='search_academic_papers', result=found_papers).model_dump_json()}\n\n"
                 await asyncio.sleep(0.05)
 
-            # Check for dataset sourcing intent
-            is_dataset = not is_meta_inquiry and (
+            # Check for dataset sourcing intent (skip if user supplied an exact local/ upload)
+            is_dataset = not is_meta_inquiry and not local_dataset_id and (
                 any(w in msg_lower for w in ["data", "dataset", "kaggle", "huggingface", "hf", "csv", "table", "benchmark"])
                 or len(found_papers) > 0
             )
@@ -224,9 +267,22 @@ class AgentOrchestrator:
                 await asyncio.sleep(0.05)
 
             # Check for data cleaning / execution intent (HITL Intercept)
-            if any(w in msg_lower for w in ["clean", "download", "run pipeline", "ingest", "process data"]) and found_datasets:
-                target_ds = found_datasets[0]["dataset_id"]
+            explicit_ds_match = re.search(r"\b([a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+)\b", message)
+            target_ds = local_dataset_id
+            target_source = None
+            if not target_ds and any(w in msg_lower for w in ["clean", "download", "run pipeline", "ingest", "process data"]):
+                if explicit_ds_match and "/" in explicit_ds_match.group(1) and not explicit_ds_match.group(1).startswith("http"):
+                    target_ds = explicit_ds_match.group(1)
+                    matching_ds = next((d for d in found_datasets if d.get("dataset_id") == target_ds), None)
+                    if matching_ds:
+                        target_source = matching_ds.get("source")
+                elif found_datasets:
+                    target_ds = found_datasets[0]["dataset_id"]
+                    target_source = found_datasets[0].get("source")
+
+            if target_ds:
                 token = f"hitl_tok_{secrets.token_hex(8)}"
+                schema_hint = _inspect_local_schema(target_ds, user_id)
                 recipe = {
                     "handle_missing": "median_impute",
                     "drop_duplicates": True,
@@ -235,22 +291,73 @@ class AgentOrchestrator:
                     "train_test_split": "80/20 Stratified",
                     "train_baseline": True,
                     "export_formats": ["CSV", "Parquet", "Train Parquet", "Test Parquet"],
+                    **schema_hint,
                 }
                 now = time.time()
-                PENDING_APPROVALS[token] = {
-                    "session_id": session_id,
-                    "user_id": user_id,
-                    "dataset_id": target_ds,
-                    "recipe": recipe,
-                    "created_at": now,
-                    "expires_at": now + 600.0,  # 10-Minute TTL
-                }
+                state_store.save_hitl_token(
+                    token,
+                    {
+                        "session_id": session_id,
+                        "user_id": user_id,
+                        "dataset_id": target_ds,
+                        "source": target_source,
+                        "recipe": recipe,
+                        "created_at": now,
+                        "expires_at": now + 600.0,  # 10-Minute TTL
+                    },
+                    ttl_seconds=600,
+                )
 
                 yield f"data: {HITLRequiredEvent(dataset_id=target_ds, cleaning_recipe=recipe, approval_token=token).model_dump_json()}\n\n"
 
-            # 4. Synthesize with Sustainable LLM
+            # 4. Synthesize with Sustainable LLM (grounded with retrieved tools context + resilient fallback)
             adapter = get_model_adapter(provider_override)
-            llm_result = await adapter.generate_response(messages=formatted_messages)
+            llm_messages = list(formatted_messages)
+            if found_papers or found_datasets or target_ds:
+                grounded_notes = [
+                    "You are AMRA (Autonomous ML Research Agent). Base your answer strictly on these verified tool results (never invent URLs or metrics):"
+                ]
+                if found_papers:
+                    grounded_notes.append(
+                        "Papers: " + "; ".join(
+                            f"{p.get('title')} ({p.get('source', 'arXiv')}, citations={p.get('citation_count')}, pdf={p.get('pdf_url')})"
+                            for p in found_papers[:5]
+                        )
+                    )
+                if found_datasets:
+                    grounded_notes.append(
+                        "Datasets: " + "; ".join(
+                            f"{d.get('dataset_id')} ({d.get('source', 'Kaggle')}, {d.get('size_mb')}MB, usability={d.get('usability_score')})"
+                            for d in found_datasets[:4]
+                        )
+                    )
+                if target_ds:
+                    grounded_notes.append(f"HITL Pipeline authorization proposed for dataset: {target_ds}")
+                llm_messages = [{"role": "system", "content": "\n".join(grounded_notes)}] + llm_messages
+
+            try:
+                llm_result = await adapter.generate_response(messages=llm_messages)
+            except Exception as llm_exc:
+                fallback_parts = []
+                if found_papers:
+                    fallback_parts.append(f"retrieved {len(found_papers)} academic paper(s)")
+                if found_datasets:
+                    fallback_parts.append(f"sourced {len(found_datasets)} dataset(s)")
+                if target_ds:
+                    fallback_parts.append(f"prepared HITL cleaning authorization for `{target_ds}`")
+                summary = (
+                    f"AMRA {' and '.join(fallback_parts)}."
+                    if fallback_parts
+                    else "AMRA completed tool evaluation."
+                )
+                llm_result = {
+                    "text": f"{summary} (Note: live LLM synthesis fell back gracefully: {str(llm_exc)[:120]})",
+                    "provider": f"{(provider_override or 'llm')}_fallback",
+                    "model": getattr(adapter, "model_name", "fallback"),
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "cost_usd": 0.00,
+                }
 
             # 5. Yield Text Delta
             assistant_text = llm_result.get("text", "")
@@ -299,31 +406,40 @@ class AgentOrchestrator:
         session_id: str,
         action: str = "approve",
         custom_recipe: Optional[Dict[str, Any]] = None,
+        user_id: Optional[str] = None,
     ) -> AsyncGenerator[str, None]:
-        """Executes or cancels the approved data cleaning pipeline upon user authorization."""
+        """Executes or cancels the approved data cleaning pipeline in an isolated subprocess worker."""
+        acquired_user_slot = False
+        job_id = None
+        token_owner = None
         try:
-            if approval_token not in PENDING_APPROVALS:
+            task_info = state_store.peek_hitl_token(approval_token)
+            if not task_info:
                 yield f"data: {ErrorEvent(error_message='Invalid or expired approval token.').model_dump_json()}\n\n"
                 return
 
-            task_info = PENDING_APPROVALS.get(approval_token)
+            # 1. Validate User Ownership (Prevent Cross-User HITL IDOR)
+            token_owner = task_info.get("user_id")
+            if token_owner and user_id and token_owner != user_id:
+                yield f"data: {ErrorEvent(error_message='Unauthorized: approval token belongs to another user.').model_dump_json()}\n\n"
+                return
 
-            # 1. Validate Expiration (10-minute TTL)
+            # 2. Validate Expiration (10-minute TTL)
             now = time.time()
             if task_info.get("expires_at") and now > task_info["expires_at"]:
-                PENDING_APPROVALS.pop(approval_token, None)
+                state_store.pop_hitl_token(approval_token)
                 yield f"data: {ErrorEvent(error_message='Approval token expired: the 10-minute authorization window has lapsed.').model_dump_json()}\n\n"
                 return
 
-            # 2. Validate Session Binding
+            # 3. Validate Session Binding
             if task_info.get("session_id") and task_info["session_id"] != session_id:
                 yield f"data: {ErrorEvent(error_message='Session mismatch: approval token does not belong to this session.').model_dump_json()}\n\n"
                 return
 
-            # Pop token to prevent replay attacks
-            PENDING_APPROVALS.pop(approval_token, None)
+            # Pop token atomically to prevent replay attacks
+            state_store.pop_hitl_token(approval_token)
 
-            # 3. Explicitly handle user rejection
+            # 4. Explicitly handle user rejection
             if action == "reject":
                 yield f"data: {ThoughtEvent(content='User rejected pipeline execution. Local disk storage remains unmodified.').model_dump_json()}\n\n"
                 summary_msg = f" Pipeline execution for dataset `{task_info['dataset_id']}` was cancelled by the user. No files were written to disk."
@@ -332,44 +448,81 @@ class AgentOrchestrator:
                     session_id=session_id,
                     role="assistant",
                     content=summary_msg,
-                    user_id=task_info.get("user_id"),
+                    user_id=token_owner,
                 )
                 yield f"data: {CompleteEvent(session_id=session_id).model_dump_json()}\n\n"
                 return
 
+            effective_uid = user_id or token_owner or "usr_default_dev"
+            if not state_store.try_acquire_user_job(effective_uid):
+                yield f"data: {ErrorEvent(error_message='Concurrent pipeline limit reached for your account. Please wait for your active job to finish.').model_dump_json()}\n\n"
+                return
+            acquired_user_slot = True
+
             dataset_id = task_info["dataset_id"]
+            source = task_info.get("source")
             recipe = task_info["recipe"]
             if custom_recipe:
                 recipe = {**recipe, **custom_recipe}
 
-            yield f"data: {ThoughtEvent(content=f'User authorization verified. Executing local data ingestion & profiling for {dataset_id}...').model_dump_json()}\n\n"
-            yield f"data: {ToolStartEvent(tool='trigger_data_pipeline', args={'dataset_id': dataset_id, **recipe}).model_dump_json()}\n\n"
+            job_id = f"job_{uuid.uuid4().hex[:12]}"
+            amra_db.create_pipeline_job(job_id=job_id, user_id=effective_uid, session_id=session_id, dataset_id=dataset_id)
+            amra_db.update_pipeline_job(job_id=job_id, status="running")
 
-            # Run cleaning pipeline in threadpool with 60s watchdog timeout
+            yield f"data: {ThoughtEvent(content=f'Authorization verified. Dispatching isolated worker [{job_id}] for {dataset_id}...').model_dump_json()}\n\n"
+            yield f"data: {ToolStartEvent(tool='trigger_data_pipeline', args={'dataset_id': dataset_id, 'job_id': job_id, **recipe}).model_dump_json()}\n\n"
+            yield ": keepalive\n\n"
+
+            # Run cleaning pipeline in isolated OS subprocess guarded by global semaphore & 60s killswitch
+            worker_user_scope = effective_uid if token_owner else None
             try:
-                raw_result = await asyncio.wait_for(
-                    asyncio.to_thread(
-                        trigger_data_pipeline,
-                        dataset_id=dataset_id,
-                        handle_missing=recipe.get("handle_missing", "median_impute"),
-                        drop_duplicates=recipe.get("drop_duplicates", True),
-                        normalize_headers=recipe.get("normalize_headers", True),
-                        cap_outliers=recipe.get("cap_outliers", True),
-                        test_size=recipe.get("test_size", 0.2),
-                        target_column=recipe.get("target_column"),
-                    ),
-                    timeout=60.0,
-                )
+                async with state_store.get_global_semaphore():
+                    parsed_result = await asyncio.wait_for(
+                        run_pipeline_isolated(
+                            dataset_id=dataset_id,
+                            handle_missing=recipe.get("handle_missing", "median_impute"),
+                            drop_duplicates=recipe.get("drop_duplicates", True),
+                            normalize_headers=recipe.get("normalize_headers", True),
+                            cap_outliers=recipe.get("cap_outliers", True),
+                            test_size=recipe.get("test_size", 0.2),
+                            target_column=recipe.get("target_column"),
+                            user_id=worker_user_scope,
+                            timeout_seconds=60.0,
+                        ),
+                        timeout=60.0,
+                    )
             except asyncio.TimeoutError:
+                amra_db.update_pipeline_job(job_id=job_id, status="timeout", error_message="Exceeded 60s execution limit")
                 yield f"data: {ErrorEvent(error_message=f'Execution watchdog triggered: data pipeline for {dataset_id} exceeded 60s timeout limit.').model_dump_json()}\n\n"
                 return
-            parsed_result = json.loads(raw_result)
+
+            if parsed_result.get("status") == "error":
+                amra_db.update_pipeline_job(job_id=job_id, status="failed", error_message=parsed_result.get("error_message"))
+                yield f"data: {ErrorEvent(error_message=parsed_result.get('error_message', 'Pipeline execution failed.')).model_dump_json()}\n\n"
+                return
+
+            # Register generated artifacts for tenant ownership & optional Cloudflare R2 upload
+            for path_key in ("output_csv_filepath", "output_parquet_filepath", "train_parquet_filepath", "test_parquet_filepath"):
+                fp = parsed_result.get(path_key)
+                if fp and Path(fp).exists():
+                    p = Path(fp)
+                    r2_key = f"processed/{effective_uid}/{p.name}"
+                    storage_manager.upload_to_r2(p, r2_key)
+                    amra_db.register_artifact(
+                        user_id=effective_uid,
+                        filename=p.name,
+                        fmt=p.suffix[1:].upper(),
+                        storage_key=r2_key,
+                        size_bytes=p.stat().st_size,
+                        dataset_id=dataset_id,
+                    )
+
+            amra_db.update_pipeline_job(job_id=job_id, status="completed", result=parsed_result)
             yield f"data: {ToolResultEvent(tool='trigger_data_pipeline', result=parsed_result).model_dump_json()}\n\n"
 
             # Text summary of cleaning
             delta = parsed_result.get("health_score_delta", 0.0)
             score_after = parsed_result.get("stats_after", {}).get("health_score", 100.0)
-            target_col = parsed_result.get("target_column")
             baseline_info = parsed_result.get("baseline_benchmark", {})
             metrics_str = ""
             if baseline_info and baseline_info.get("status") == "success":
@@ -392,10 +545,15 @@ class AgentOrchestrator:
                 session_id=session_id,
                 role="assistant",
                 content=summary_msg,
-                user_id=task_info.get("user_id"),
+                user_id=token_owner,
                 metadata={"pipelineResult": parsed_result},
             )
             yield f"data: {CompleteEvent(session_id=session_id).model_dump_json()}\n\n"
 
         except Exception as e:
+            if job_id:
+                amra_db.update_pipeline_job(job_id=job_id, status="failed", error_message=str(e))
             yield f"data: {ErrorEvent(error_message=str(e)).model_dump_json()}\n\n"
+        finally:
+            if acquired_user_slot:
+                state_store.release_user_job(user_id or token_owner or "usr_default_dev")

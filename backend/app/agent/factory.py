@@ -40,7 +40,17 @@ class GeminiAdapter(BaseLLMAdapter):
         messages: List[Dict[str, str]],
         tools_manifest: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
-        # Formulate prompt from multi-turn messages
+        # Separate optional system instructions from multi-turn user/assistant turns
+        system_parts = [m["content"] for m in messages if m.get("role") == "system" and m.get("content")]
+        contents = []
+        for m in messages:
+            if m.get("role") == "system":
+                continue
+            role = "model" if m.get("role") == "assistant" else "user"
+            contents.append({"role": role, "parts": [{"text": m.get("content", "")}]})
+        if not contents:
+            contents = [{"role": "user", "parts": [{"text": ""}]}]
+
         last_user_msg = messages[-1]["content"] if messages else ""
 
         # Direct Google AI REST endpoint with resilient model fallbacks
@@ -49,10 +59,12 @@ class GeminiAdapter(BaseLLMAdapter):
             if fallback not in models_to_try:
                 models_to_try.append(fallback)
 
-        payload = {
-            "contents": [{"parts": [{"text": last_user_msg}]}],
+        payload: Dict[str, Any] = {
+            "contents": contents,
             "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1024},
         }
+        if system_parts:
+            payload["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
 
         last_error = None
         headers = {
