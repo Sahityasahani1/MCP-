@@ -1,101 +1,168 @@
-"""Data Management & File Download Router (Hardened Security)."""
+"""Data Management & File Download Router (Tenant-Isolated & Hardened Security)."""
 
-import io
 import re
 import secrets
 import pandas as pd
-from fastapi import APIRouter, HTTPException, UploadFile, File, Depends, Response
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, HTTPException, UploadFile, File, Depends, Response, status
+from fastapi.responses import FileResponse, RedirectResponse
 from pathlib import Path
+from typing import Dict, Any
+
 from ..config import settings
-from ..auth import verify_api_key
+from ..auth import get_current_user
 from ..cache import app_cache, apply_edge_cache_headers
+from ..db.database import amra_db
+from ..storage import storage_manager
+from ..queue import state_store
 
-router = APIRouter(prefix="/api/data", tags=["Data Artifacts"], dependencies=[Depends(verify_api_key)])
+router = APIRouter(prefix="/api/data", tags=["Data Artifacts"])
 
-# Strict security regex: alphanumerics, dashes, underscores, and single dot for extension
+# Strict security regex: alphanumerics, dashes, underscores, and single dot for supported extensions
 SAFE_FILENAME_REGEX = re.compile(r"^[a-zA-Z0-9_\-]+\.(csv|parquet)$")
+SUPPORTED_UPLOAD_EXTS = (".csv", ".parquet", ".xlsx", ".jsonl", ".json")
 
 
 @router.get("/processed")
-async def list_processed_files(response: Response):
-    """Returns a list of all cleaned CSV and Parquet files ready for ML modeling with caching."""
-    cache_key = "data:processed_file_list"
+async def list_processed_files(
+    response: Response,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Returns cleaned CSV and Parquet files owned by the current authenticated user."""
+    user_id = current_user.get("id", "usr_default_dev")
+    is_admin = current_user.get("role") == "admin"
+
+    cache_key = f"data:processed_file_list:{user_id}"
     cached, hit, age = app_cache.get(cache_key)
     if hit and cached:
-        apply_edge_cache_headers(response, ttl_seconds=15, is_hit=True, age_seconds=age)
+        apply_edge_cache_headers(response, ttl_seconds=10, is_hit=True, age_seconds=age)
         return cached
 
-    processed_dir = settings.DATA_PROCESSED_DIR.resolve()
-    if not processed_dir.exists():
-        payload = {"files": []}
-        app_cache.set(cache_key, payload, ttl=15)
-        apply_edge_cache_headers(response, ttl_seconds=15, is_hit=False)
-        return payload
-
+    seen_names = set()
     files = []
-    for f in processed_dir.iterdir():
-        if f.suffix in [".csv", ".parquet"]:
+
+    # 1. User-owned artifacts from DB
+    for art in amra_db.list_user_artifacts(user_id=user_id, limit=100):
+        fname = art["filename"]
+        if fname in seen_names:
+            continue
+        seen_names.add(fname)
+        files.append({
+            "filename": fname,
+            "format": art["format"],
+            "size_bytes": art["size_bytes"],
+            "modified_at": art["created_at"],
+            "owner_id": user_id,
+        })
+
+    # 2. Tenant local processed_data/{user_id}/ directory
+    tenant_dir = storage_manager.get_user_processed_dir(user_id)
+    for f in tenant_dir.iterdir():
+        if f.suffix in (".csv", ".parquet") and f.name not in seen_names:
+            seen_names.add(f.name)
             files.append({
                 "filename": f.name,
                 "format": f.suffix[1:].upper(),
                 "size_bytes": f.stat().st_size,
                 "modified_at": f.stat().st_mtime,
+                "owner_id": user_id,
             })
+
+    # 3. Root legacy processed_data/ only visible to system admin
+    if is_admin:
+        processed_dir = settings.DATA_PROCESSED_DIR.resolve()
+        if processed_dir.exists():
+            for f in processed_dir.iterdir():
+                if f.is_file() and f.suffix in (".csv", ".parquet") and f.name not in seen_names:
+                    seen_names.add(f.name)
+                    files.append({
+                        "filename": f.name,
+                        "format": f.suffix[1:].upper(),
+                        "size_bytes": f.stat().st_size,
+                        "modified_at": f.stat().st_mtime,
+                        "owner_id": "system",
+                    })
+
     payload = {"files": files}
-    app_cache.set(cache_key, payload, ttl=15)
-    apply_edge_cache_headers(response, ttl_seconds=15, is_hit=False)
+    app_cache.set(cache_key, payload, ttl=10)
+    apply_edge_cache_headers(response, ttl_seconds=10, is_hit=False)
     return payload
 
 
 @router.get("/download/{filename}")
-async def download_file(filename: str):
-    """Safely downloads a cleaned dataset file with strict path traversal & extension protection."""
+async def download_file(
+    filename: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Safely downloads a cleaned dataset file belonging to the authenticated user."""
     # 1. Regex validation against path traversal characters, directory separators, and disallowed extensions
     if not SAFE_FILENAME_REGEX.match(filename) or ".." in filename or "/" in filename or "\\" in filename:
         raise HTTPException(status_code=400, detail="Invalid filename format or disallowed extension.")
 
-    # 2. Strict path resolution check
-    file_path = (settings.DATA_PROCESSED_DIR / filename).resolve()
-    if not file_path.exists():
-        raise HTTPException(status_code=404, detail="File not found.")
+    user_id = current_user.get("id", "usr_default_dev")
+    is_admin = current_user.get("role") == "admin"
 
-    # 3. Assert file is strictly inside DATA_PROCESSED_DIR (Defense in Depth)
-    if settings.DATA_PROCESSED_DIR.resolve() not in file_path.parents:
-        raise HTTPException(status_code=403, detail="Access denied: outside directory boundary.")
+    # 2. Check R2 object storage first if user owns an artifact
+    artifact = amra_db.get_user_artifact_by_filename(user_id=user_id, filename=filename)
+    if artifact and storage_manager.r2_enabled:
+        presigned = storage_manager.generate_presigned_url(artifact["storage_key"], expires_in=300)
+        if presigned:
+            return RedirectResponse(url=presigned)
+
+    # 3. Check local tenant-scoped disk (and root processed_data for admins or registered owner)
+    file_path = storage_manager.resolve_download_path(filename=filename, user_id=user_id, is_admin=is_admin)
+    if not file_path and artifact:
+        candidate = (settings.DATA_PROCESSED_DIR.resolve() / filename).resolve()
+        if settings.DATA_PROCESSED_DIR.resolve() in candidate.parents and candidate.exists():
+            file_path = candidate
+
+    if not file_path or not file_path.exists():
+        raise HTTPException(status_code=404, detail="File not found or access denied.")
 
     media_type = "text/csv" if filename.endswith(".csv") else "application/octet-stream"
     return FileResponse(path=file_path, filename=filename, media_type=media_type)
 
 
 @router.post("/upload")
-async def upload_csv_dataset(file: UploadFile = File(...)):
-    """Safely uploads a custom tabular CSV dataset into data/raw/ using chunked streaming with DoS boundaries."""
-    if not file.filename or not file.filename.lower().endswith(".csv"):
-        raise HTTPException(status_code=400, detail="Only CSV files (.csv) are accepted.")
+async def upload_csv_dataset(
+    file: UploadFile = File(...),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Safely uploads a tabular dataset (.csv, .parquet, .xlsx, .jsonl) scoped to the authenticated user."""
+    user_id = current_user.get("id", "usr_default_dev")
 
-    # Sanitize filename
-    clean_stem = re.sub(r"[^a-zA-Z0-9_\-]", "_", file.filename[:-4])[:50]
-    clean_name = f"{clean_stem}.csv"
-    if not SAFE_FILENAME_REGEX.match(clean_name):
-        raise HTTPException(status_code=400, detail="Invalid filename characters.")
+    allowed, _ = state_store.check_rate_limit("upload", user_id, settings.RATE_LIMIT_UPLOAD_RPH, 3600)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Hourly upload rate limit exceeded. Please wait before uploading more datasets.",
+        )
 
-    raw_dir = settings.DATA_RAW_DIR.resolve()
-    raw_dir.mkdir(parents=True, exist_ok=True)
+    orig_name = (file.filename or "").strip()
+    lower_name = orig_name.lower()
+    matched_ext = next((ext for ext in SUPPORTED_UPLOAD_EXTS if lower_name.endswith(ext)), None)
+    if not matched_ext:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type. Supported formats: {', '.join(SUPPORTED_UPLOAD_EXTS)}",
+        )
+
+    raw_stem = orig_name[: -len(matched_ext)]
+    clean_stem = re.sub(r"[^a-zA-Z0-9_\-]", "_", raw_stem)[:50] or "dataset"
+    clean_name = f"{clean_stem}{matched_ext}"
+
+    raw_dir = storage_manager.get_user_raw_dir(user_id)
     target_path = (raw_dir / clean_name).resolve()
 
     if raw_dir not in target_path.parents and raw_dir != target_path.parent:
         raise HTTPException(status_code=403, detail="Directory traversal attempt detected.")
 
-    # Prevent silent overwrite collisions by appending a short cryptographic token if file already exists
     if target_path.exists():
         clean_stem = f"{clean_stem}_{secrets.token_hex(3)}"
-        clean_name = f"{clean_stem}.csv"
+        clean_name = f"{clean_stem}{matched_ext}"
         target_path = (raw_dir / clean_name).resolve()
 
-    # Stream chunks directly to disk with hard 250MB RAM protection
     max_bytes = 250 * 1024 * 1024
-    chunk_size = 1024 * 1024  # 1 MB chunk buffer
+    chunk_size = 1024 * 1024
     total_bytes = 0
 
     try:
@@ -113,15 +180,35 @@ async def upload_csv_dataset(file: UploadFile = File(...)):
         target_path.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail=f"Failed to write file: {str(exc)}")
 
-    # Inspect preview safely from written file
+    # Parse preview safely across tabular formats
     try:
-        df = pd.read_csv(target_path, nrows=10)
+        if matched_ext == ".csv":
+            df = pd.read_csv(target_path, nrows=10)
+        elif matched_ext == ".parquet":
+            df = pd.read_parquet(target_path).head(10)
+        elif matched_ext == ".xlsx":
+            df = pd.read_excel(target_path, nrows=10)
+        else:
+            df = pd.read_json(target_path, lines=(matched_ext == ".jsonl")).head(10)
+
         num_cols = len(df.columns)
-        headers = list(df.columns[:10])
-        preview_rows = df.head(5).to_dict(orient="records")
+        headers = [str(c) for c in list(df.columns[:25])]
+        preview_rows = df.head(5).fillna("").to_dict(orient="records")
     except Exception as exc:
         target_path.unlink(missing_ok=True)
-        raise HTTPException(status_code=400, detail=f"Failed to parse CSV: {str(exc)}")
+        raise HTTPException(status_code=400, detail=f"Failed to parse tabular file: {str(exc)}")
+
+    # Register upload artifact and optional R2 backup
+    storage_key = f"raw/{user_id}/{clean_name}"
+    storage_manager.upload_to_r2(target_path, storage_key)
+    amra_db.register_artifact(
+        user_id=user_id,
+        filename=clean_name,
+        fmt=matched_ext[1:],
+        storage_key=storage_key,
+        size_bytes=total_bytes,
+        dataset_id=f"local/{clean_stem}",
+    )
 
     return {
         "status": "success",

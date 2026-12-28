@@ -32,6 +32,26 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRATION_DAYS: int = 7
 
+    # Environment & Deployment URLs
+    ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
+    BACKEND_BASE_URL: str = os.getenv("BACKEND_BASE_URL", "http://127.0.0.1:8000")
+    ALLOW_DEV_OAUTH: bool = os.getenv("ALLOW_DEV_OAUTH", "true").lower() in ("true", "1", "yes")
+
+    # Distributed State, Database & Object Storage (Production Scaling)
+    DATABASE_URL: str = os.getenv("DATABASE_URL", "")
+    REDIS_URL: str = os.getenv("REDIS_URL", "")
+    R2_ENDPOINT_URL: str = os.getenv("R2_ENDPOINT_URL", "")
+    R2_ACCESS_KEY_ID: str = os.getenv("R2_ACCESS_KEY_ID", "")
+    R2_SECRET_ACCESS_KEY: str = os.getenv("R2_SECRET_ACCESS_KEY", "")
+    R2_BUCKET_NAME: str = os.getenv("R2_BUCKET_NAME", "")
+
+    # Zero-Burst Pipeline Concurrency & Rate Limits
+    MAX_CONCURRENT_PIPELINE_JOBS: int = int(os.getenv("MAX_CONCURRENT_PIPELINE_JOBS", "3"))
+    MAX_JOBS_PER_USER: int = int(os.getenv("MAX_JOBS_PER_USER", "2"))
+    PIPELINE_JOB_TIMEOUT_SECONDS: float = float(os.getenv("PIPELINE_JOB_TIMEOUT_SECONDS", "60.0"))
+    RATE_LIMIT_CHAT_RPM: int = int(os.getenv("RATE_LIMIT_CHAT_RPM", "30"))
+    RATE_LIMIT_UPLOAD_RPH: int = int(os.getenv("RATE_LIMIT_UPLOAD_RPH", "20"))
+
     # OAuth 2.0 Identity Providers
     APP_BASE_URL: str = os.getenv("APP_BASE_URL", "http://localhost:3000")
     GOOGLE_CLIENT_ID: str = os.getenv("GOOGLE_CLIENT_ID", "")
@@ -60,5 +80,16 @@ class Settings(BaseSettings):
     class Config:
         env_file = ".env"
         extra = "ignore"
+
+    def validate_production_security(self) -> None:
+        """Fails fast on startup if production runs with unsafe default secrets or dev OAuth."""
+        if self.ENVIRONMENT.lower() != "production":
+            return
+        if self.JWT_SECRET_KEY == "amra-jwt-production-secret-key-2026-v2" or len(self.JWT_SECRET_KEY) < 24:
+            raise RuntimeError("SECURITY ERROR: Set a strong JWT_SECRET_KEY (>=24 chars) in production.")
+        if self.API_AUTH_KEY == "amra-secret-key-2026" or len(self.API_AUTH_KEY) < 16:
+            raise RuntimeError("SECURITY ERROR: Set a strong API_AUTH_KEY (>=16 chars) in production.")
+        if self.ALLOW_DEV_OAUTH:
+            raise RuntimeError("SECURITY ERROR: ALLOW_DEV_OAUTH must be false in production.")
 
 settings = Settings()

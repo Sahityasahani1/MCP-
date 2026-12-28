@@ -85,12 +85,46 @@ class AMRADatabase:
                 );
             """)
 
+            # 4. Dataset Artifacts Table (Multi-Tenant File Ownership)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS dataset_artifacts (
+                    artifact_id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    filename TEXT NOT NULL,
+                    format TEXT NOT NULL,
+                    storage_key TEXT NOT NULL,
+                    dataset_id TEXT,
+                    size_bytes INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                );
+            """)
+
+            # 5. Pipeline Jobs Table (Zero-Burst Execution Tracking)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS pipeline_jobs (
+                    job_id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    dataset_id TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'queued',
+                    error_message TEXT,
+                    result_json TEXT,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                );
+            """)
+
             # Indexes for sub-millisecond lookups
             conn.execute("CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_users_provider ON users(provider, provider_id);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id, updated_at DESC);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, created_at ASC);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_user ON messages(user_id);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_artifacts_user ON dataset_artifacts(user_id, created_at DESC);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_artifacts_filename ON dataset_artifacts(filename, user_id);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_user_status ON pipeline_jobs(user_id, status);")
 
             # Create default developer / system user if not exists
             cursor = conn.execute("SELECT id FROM users WHERE email = 'developer@amra.local'")
@@ -371,6 +405,131 @@ class AMRADatabase:
                 "created_at": row["created_at"],
             })
         return messages
+
+    # =========================================================================
+    # TENANT ARTIFACT OWNERSHIP & PIPELINE JOB TRACKING
+    # =========================================================================
+
+    def register_artifact(
+        self,
+        user_id: str,
+        filename: str,
+        fmt: str,
+        storage_key: str,
+        size_bytes: int = 0,
+        dataset_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Registers ownership of an uploaded or processed dataset file."""
+        conn = self._get_connection()
+        artifact_id = f"art_{uuid.uuid4().hex[:12]}"
+        now = time.time()
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO dataset_artifacts (artifact_id, user_id, filename, format, storage_key, dataset_id, size_bytes, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (artifact_id, user_id, filename, fmt.upper(), storage_key, dataset_id, size_bytes, now),
+            )
+        return {
+            "artifact_id": artifact_id,
+            "user_id": user_id,
+            "filename": filename,
+            "format": fmt.upper(),
+            "storage_key": storage_key,
+            "dataset_id": dataset_id,
+            "size_bytes": size_bytes,
+            "created_at": now,
+        }
+
+    def list_user_artifacts(self, user_id: str, limit: int = 100) -> List[Dict[str, Any]]:
+        """Lists processed artifacts owned by user_id."""
+        conn = self._get_connection()
+        cursor = conn.execute(
+            """
+            SELECT artifact_id, user_id, filename, format, storage_key, dataset_id, size_bytes, created_at
+            FROM dataset_artifacts
+            WHERE user_id = ? AND storage_key LIKE 'processed/%'
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (user_id, limit),
+        )
+        return [dict(r) for r in cursor.fetchall()]
+
+    def get_user_artifact_by_filename(self, user_id: str, filename: str) -> Optional[Dict[str, Any]]:
+        """Returns the latest artifact record matching filename owned by user_id."""
+        conn = self._get_connection()
+        cursor = conn.execute(
+            """
+            SELECT * FROM dataset_artifacts
+            WHERE user_id = ? AND filename = ?
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (user_id, filename),
+        )
+        row = cursor.fetchone()
+        return dict(row) if row else None
+
+    def create_pipeline_job(self, job_id: str, user_id: str, session_id: str, dataset_id: str) -> Dict[str, Any]:
+        """Creates a durable pipeline execution job record."""
+        conn = self._get_connection()
+        now = time.time()
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO pipeline_jobs (job_id, user_id, session_id, dataset_id, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'queued', ?, ?)
+                """,
+                (job_id, user_id, session_id, dataset_id, now, now),
+            )
+        return {"job_id": job_id, "user_id": user_id, "session_id": session_id, "dataset_id": dataset_id, "status": "queued"}
+
+    def update_pipeline_job(
+        self,
+        job_id: str,
+        status: str,
+        result: Optional[Dict[str, Any]] = None,
+        error_message: Optional[str] = None,
+    ) -> None:
+        """Updates pipeline job status and serialized output."""
+        conn = self._get_connection()
+        now = time.time()
+        res_json = json.dumps(result) if result is not None else None
+        with conn:
+            conn.execute(
+                """
+                UPDATE pipeline_jobs
+                SET status = ?, result_json = COALESCE(?, result_json), error_message = COALESCE(?, error_message), updated_at = ?
+                WHERE job_id = ?
+                """,
+                (status, res_json, error_message, now, job_id),
+            )
+
+    def get_pipeline_job(self, job_id: str) -> Optional[Dict[str, Any]]:
+        """Fetches a pipeline job by ID."""
+        conn = self._get_connection()
+        cursor = conn.execute("SELECT * FROM pipeline_jobs WHERE job_id = ?", (job_id,))
+        row = cursor.fetchone()
+        return dict(row) if row else None
+
+    def count_active_user_jobs(self, user_id: str) -> int:
+        """Counts currently queued/running pipeline jobs for a user (anti-burst check)."""
+        conn = self._get_connection()
+        cursor = conn.execute(
+            "SELECT COUNT(*) FROM pipeline_jobs WHERE user_id = ? AND status IN ('queued', 'running') AND updated_at > ?",
+            (user_id, time.time() - 300.0),
+        )
+        return int(cursor.fetchone()[0])
+
+    def ping(self) -> bool:
+        """Health readiness check for database."""
+        try:
+            conn = self._get_connection()
+            conn.execute("SELECT 1").fetchone()
+            return True
+        except Exception:
+            return False
 
 
 # Global Singleton Instance

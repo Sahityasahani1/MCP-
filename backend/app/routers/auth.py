@@ -10,6 +10,7 @@ Provides:
 """
 
 import os
+import time
 import secrets
 import urllib.parse
 from typing import Dict, Any, Optional
@@ -20,6 +21,7 @@ from pydantic import BaseModel, EmailStr, Field
 
 from ..config import settings
 from ..db.database import amra_db
+from ..queue import state_store
 from ..auth import (
     hash_password,
     verify_password,
@@ -174,6 +176,11 @@ def _get_provider_keys(provider: str):
 @router.get("/oauth/dev-callback")
 async def oauth_dev_callback(provider: str = Query("google"), redirect_to: Optional[str] = None):
     """Zero-friction local dev callback that auto-signs in a realistic profile for the chosen provider."""
+    if not settings.ALLOW_DEV_OAUTH:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Developer sandbox OAuth is disabled in this environment.",
+        )
     provider_key = provider.lower()
     mock_profiles = {
         "google": {
@@ -236,18 +243,26 @@ async def initiate_oauth(provider: str, redirect_to: Optional[str] = None):
         raise HTTPException(status_code=400, detail=f"Unsupported OAuth provider: {provider}")
 
     client_id, _ = _get_provider_keys(provider_key)
-    callback_url = f"http://127.0.0.1:8000/api/auth/oauth/callback/{provider_key}"
+    backend_base = settings.BACKEND_BASE_URL.rstrip("/")
+    callback_url = f"{backend_base}/api/auth/oauth/callback/{provider_key}"
 
-    # If live OAuth client ID is missing, fall back to instant dev mock flow
+    # If live OAuth client ID is missing, fall back to instant dev mock flow when allowed
     if not client_id:
+        if not settings.ALLOW_DEV_OAUTH:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"OAuth provider '{provider_key}' is not configured.",
+            )
         target_redirect = redirect_to or f"{settings.APP_BASE_URL}/login"
         return RedirectResponse(
             url=f"/api/auth/oauth/dev-callback?provider={provider_key}&redirect_to={urllib.parse.quote(target_redirect)}"
         )
 
-    # Build real OAuth authorization URL
+    # Build real OAuth authorization URL with CSRF state tracking (Redis/local)
     conf = OAUTH_CONFIG[provider_key]
-    state = secrets.token_urlsafe(16)
+    state = secrets.token_urlsafe(24)
+    state_store.save_oauth_state(state, provider_key, ttl_seconds=600)
+
     params = {
         "client_id": client_id,
         "redirect_uri": callback_url,
@@ -278,12 +293,18 @@ async def oauth_callback(
     if not code:
         raise HTTPException(status_code=400, detail="Missing authorization code from provider.")
 
+    # Verify OAuth CSRF state
+    state_entry = state_store.pop_oauth_state(state) if state else None
+    if not state_entry or state_entry.get("expires_at", 0) < time.time() or state_entry.get("provider") != provider_key:
+        return RedirectResponse(url=f"{settings.APP_BASE_URL}/login?error=invalid_oauth_state")
+
     client_id, client_secret = _get_provider_keys(provider_key)
     conf = OAUTH_CONFIG.get(provider_key)
     if not conf or not client_id or not client_secret:
         raise HTTPException(status_code=500, detail=f"OAuth provider '{provider_key}' is not configured on server.")
 
-    callback_url = f"http://127.0.0.1:8000/api/auth/oauth/callback/{provider_key}"
+    backend_base = settings.BACKEND_BASE_URL.rstrip("/")
+    callback_url = f"{backend_base}/api/auth/oauth/callback/{provider_key}"
 
     async with httpx.AsyncClient(timeout=15.0) as client:
         # 1. Exchange authorization code for token
@@ -376,6 +397,11 @@ async def oauth_callback(
 @router.post("/oauth/dev-mock", response_model=AuthResponse)
 async def dev_mock_social_login(req: DevOAuthMockRequest):
     """Instant 1-click social sign-in for Next.js frontend and automated tests."""
+    if not settings.ALLOW_DEV_OAUTH:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Developer mock OAuth is disabled in this environment.",
+        )
     provider_key = req.provider.lower()
     if provider_key not in ("google", "gmail", "github", "microsoft", "outlook"):
         raise HTTPException(status_code=400, detail=f"Unsupported mock provider: {req.provider}")
