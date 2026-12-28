@@ -21,6 +21,13 @@ import numpy as np
 import pandas as pd
 
 try:
+    import polars as pl
+    HAS_POLARS = True
+except Exception:
+    pl = None
+    HAS_POLARS = False
+
+try:
     import lightgbm as lgb
     HAS_LIGHTGBM = True
 except Exception:
@@ -28,8 +35,17 @@ except Exception:
 
 try:
     from sklearn.model_selection import train_test_split
-    from sklearn.metrics import roc_auc_score, accuracy_score, f1_score
-    from sklearn.ensemble import RandomForestClassifier
+    from sklearn.metrics import (
+        roc_auc_score,
+        average_precision_score,
+        accuracy_score,
+        f1_score,
+        mean_squared_error,
+        mean_absolute_error,
+        r2_score,
+    )
+    from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+    from sklearn.preprocessing import OrdinalEncoder, LabelEncoder
     HAS_SKLEARN = True
 except Exception:
     HAS_SKLEARN = False
@@ -117,20 +133,23 @@ def _detect_outliers_iqr(df: pd.DataFrame) -> Tuple[Dict[str, Any], int]:
 
 
 def _detect_target_column(df: pd.DataFrame) -> Optional[str]:
-    """Heuristically identifies the target label column for supervised ML."""
+    """Heuristically identifies the target label column for supervised classification or regression."""
     candidates = [
         "is_fraud", "is_fraudulent", "fraud", "target", "label", "class",
-        "churn", "status", "y", "outcome", "survived", "default"
+        "churn", "status", "y", "outcome", "survived", "default",
+        "median_house_value", "house_value", "price", "salary", "revenue", "sales",
     ]
     cols_lower = {col.lower(): col for col in df.columns}
     for cand in candidates:
         if cand in cols_lower:
             return cols_lower[cand]
 
-    # Check last column if binary or low-cardinality discrete
+    # Check last column if binary/discrete or continuous regression column (non-identifier)
     last_col = df.columns[-1]
     n_unique = df[last_col].nunique()
     if 2 <= n_unique <= 10:
+        return last_col
+    if pd.api.types.is_numeric_dtype(df[last_col]) and "id" not in last_col.lower() and n_unique > 10:
         return last_col
 
     return None
@@ -171,106 +190,232 @@ def _downcast_memory(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _infer_task_type(series: pd.Series) -> str:
+    """Determines whether target column requires classification or regression."""
+    if pd.api.types.is_bool_dtype(series) or series.dtype == "object" or str(series.dtype) == "category":
+        return "classification"
+    n_unique = series.nunique(dropna=True)
+    if pd.api.types.is_float_dtype(series):
+        # Float column with integer-only values <= 20 classes can be classification (e.g. 0.0 / 1.0)
+        vals = series.dropna()
+        if len(vals) > 0 and n_unique <= 20 and np.all(np.equal(np.mod(vals, 1), 0)):
+            return "classification"
+        return "regression"
+    return "classification" if n_unique <= 20 else "regression"
+
+
+def _detect_leakage_and_constants(train_df: pd.DataFrame, target_col: str) -> Tuple[List[str], List[Dict[str, Any]]]:
+    """Identifies constant zero-variance columns and extreme target-leakage correlations."""
+    feature_cols = [c for c in train_df.columns if c != target_col]
+    constant_cols = [c for c in feature_cols if train_df[c].nunique(dropna=True) <= 1]
+    leakage_warnings: List[Dict[str, Any]] = []
+
+    if pd.api.types.is_numeric_dtype(train_df[target_col]) and train_df[target_col].nunique(dropna=True) > 1:
+        y_series = pd.to_numeric(train_df[target_col], errors="coerce")
+        for col in feature_cols:
+            if col in constant_cols or not pd.api.types.is_numeric_dtype(train_df[col]):
+                continue
+            try:
+                corr = float(train_df[col].corr(y_series))
+                if not np.isnan(corr) and abs(corr) >= 0.98:
+                    leakage_warnings.append({
+                        "feature": col,
+                        "correlation": round(corr, 4),
+                        "warning": f"Near-perfect target correlation ({round(corr, 3)}); verify for target leakage.",
+                    })
+            except Exception:
+                continue
+
+    return constant_cols, leakage_warnings
+
+
 def _train_baseline_model(
     train_df: pd.DataFrame,
     test_df: pd.DataFrame,
     target_col: str,
 ) -> Dict[str, Any]:
-    """Trains a bounded sub-10 second baseline model and evaluates on test partition."""
+    """Trains a bounded leak-free baseline model (Classification or Regression) with categorical encoding."""
     feature_cols = [c for c in train_df.columns if c != target_col]
 
-    # Filter to numeric features only for baseline speed
-    numeric_features = [c for c in feature_cols if pd.api.types.is_numeric_dtype(train_df[c])]
-    if not numeric_features:
-        return {"status": "skipped", "reason": "No numeric features for baseline"}
+    # Exclude non-predictive unique identifiers & constant zero-variance columns
+    constant_cols, leakage_warnings = _detect_leakage_and_constants(train_df, target_col)
+    usable_cols = [
+        c for c in feature_cols
+        if c not in constant_cols
+        and not (("id" in c.lower() or "uuid" in c.lower()) and train_df[c].nunique() >= 0.9 * max(1, len(train_df)))
+    ]
+
+    numeric_features = [c for c in usable_cols if pd.api.types.is_numeric_dtype(train_df[c])]
+    categorical_features = [
+        c for c in usable_cols
+        if not pd.api.types.is_numeric_dtype(train_df[c])
+        and not pd.api.types.is_datetime64_any_dtype(train_df[c])
+        and train_df[c].nunique(dropna=True) <= 200
+    ]
+    model_features = numeric_features + categorical_features
+    if not model_features:
+        return {
+            "status": "skipped",
+            "reason": "No numeric or encodable categorical features for baseline",
+            "constant_columns": constant_cols,
+            "leakage_warnings": leakage_warnings,
+        }
 
     # Anti-burst guardrail: cap baseline training rows at 100,000 so large datasets never OOM workers
     max_train_rows = 100_000
-    if len(train_df) > max_train_rows:
-        train_sample = train_df.sample(n=max_train_rows, random_state=42)
-    else:
-        train_sample = train_df
-
+    train_sample = train_df.sample(n=max_train_rows, random_state=42) if len(train_df) > max_train_rows else train_df
     max_test_rows = 50_000
-    if len(test_df) > max_test_rows:
-        test_sample = test_df.sample(n=max_test_rows, random_state=42)
-    else:
-        test_sample = test_df
+    test_sample = test_df.sample(n=max_test_rows, random_state=42) if len(test_df) > max_test_rows else test_df
 
-    X_train = train_sample[numeric_features].fillna(0)
-    y_train = train_sample[target_col]
-    X_test = test_sample[numeric_features].fillna(0)
-    y_test = test_sample[target_col]
+    X_train = train_sample[model_features].copy()
+    X_test = test_sample[model_features].copy()
 
-    is_binary = y_train.nunique() == 2
+    if numeric_features:
+        X_train[numeric_features] = X_train[numeric_features].fillna(0)
+        X_test[numeric_features] = X_test[numeric_features].fillna(0)
+
+    if categorical_features and HAS_SKLEARN:
+        enc = OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1, encoded_missing_value=-1)
+        X_train[categorical_features] = enc.fit_transform(X_train[categorical_features].astype(str))
+        X_test[categorical_features] = enc.transform(X_test[categorical_features].astype(str))
+
+    y_train_raw = train_sample[target_col]
+    y_test_raw = test_sample[target_col]
+    task_type = _infer_task_type(y_train_raw)
 
     metrics: Dict[str, Any] = {}
     feature_importances: List[Dict[str, Any]] = []
 
-    if HAS_LIGHTGBM:
-        try:
-            model = lgb.LGBMClassifier(
-                n_estimators=50,
-                max_depth=5,
-                learning_rate=0.08,
-                n_jobs=2,
-                random_state=42,
-                verbose=-1,
-            )
-            model.fit(X_train, y_train)
-            preds = model.predict(X_test)
-            acc = round(float(accuracy_score(y_test, preds)), 4)
-            f1 = round(float(f1_score(y_test, preds, average="weighted", zero_division=0)), 4)
+    if task_type == "regression":
+        y_train = pd.to_numeric(y_train_raw, errors="coerce").fillna(0.0)
+        y_test = pd.to_numeric(y_test_raw, errors="coerce").fillna(0.0)
+        if HAS_LIGHTGBM:
+            try:
+                model = lgb.LGBMRegressor(
+                    n_estimators=60,
+                    max_depth=6,
+                    learning_rate=0.08,
+                    n_jobs=2,
+                    random_state=42,
+                    verbose=-1,
+                )
+                model.fit(X_train, y_train)
+                preds = model.predict(X_test)
+                rmse = float(np.sqrt(mean_squared_error(y_test, preds)))
+                mae = float(mean_absolute_error(y_test, preds))
+                r2 = float(r2_score(y_test, preds)) if len(y_test) >= 2 else 0.0
+                metrics = {
+                    "algorithm": "LightGBM Regressor",
+                    "rmse": round(rmse, 4),
+                    "mae": round(mae, 4),
+                    "r2": round(r2, 4),
+                }
+                importances = model.feature_importances_
+                for idx in np.argsort(importances)[::-1][:5]:
+                    feature_importances.append({"feature": model_features[idx], "importance_score": int(importances[idx])})
+            except Exception as e:
+                metrics = {"algorithm": "LightGBM Regressor (Fallback)", "note": str(e)}
+        elif HAS_SKLEARN:
+            try:
+                reg = RandomForestRegressor(n_estimators=30, max_depth=6, n_jobs=2, random_state=42)
+                reg.fit(X_train, y_train)
+                preds = reg.predict(X_test)
+                metrics = {
+                    "algorithm": "Random Forest Regressor",
+                    "rmse": round(float(np.sqrt(mean_squared_error(y_test, preds))), 4),
+                    "mae": round(float(mean_absolute_error(y_test, preds)), 4),
+                    "r2": round(float(r2_score(y_test, preds)) if len(y_test) >= 2 else 0.0, 4),
+                }
+                importances = reg.feature_importances_
+                for idx in np.argsort(importances)[::-1][:5]:
+                    feature_importances.append({"feature": model_features[idx], "importance_score": round(float(importances[idx]), 4)})
+            except Exception as e:
+                metrics = {"algorithm": "Random Forest Regressor (Fallback)", "note": str(e)}
+    else:
+        # Classification task
+        if not pd.api.types.is_numeric_dtype(y_train_raw) and HAS_SKLEARN:
+            le = LabelEncoder()
+            y_train = le.fit_transform(y_train_raw.astype(str))
+            known = set(le.classes_)
+            y_test_mapped = [val if str(val) in known else le.classes_[0] for val in y_test_raw.astype(str)]
+            y_test = le.transform(y_test_mapped)
+            n_classes = len(le.classes_)
+            minority_ratio = float(np.bincount(y_train).min()) / max(1, len(y_train))
+        else:
+            y_train = y_train_raw
+            y_test = y_test_raw
+            n_classes = int(pd.Series(y_train).nunique())
+            vc = pd.Series(y_train).value_counts()
+            minority_ratio = float(vc.min()) / max(1, len(y_train)) if len(vc) > 0 else 1.0
 
-            metrics = {
-                "algorithm": "LightGBM Classifier",
-                "accuracy": acc,
-                "f1_weighted": f1,
-            }
+        is_binary = n_classes == 2
+        class_weight = "balanced" if (is_binary and minority_ratio < 0.25) else None
 
-            if is_binary and y_test.nunique() == 2 and hasattr(model, "predict_proba"):
-                probs = model.predict_proba(X_test)[:, 1]
-                auc = round(float(roc_auc_score(y_test, probs)), 4)
-                metrics["roc_auc"] = auc
+        if HAS_LIGHTGBM:
+            try:
+                model = lgb.LGBMClassifier(
+                    n_estimators=50,
+                    max_depth=5,
+                    learning_rate=0.08,
+                    class_weight=class_weight,
+                    n_jobs=2,
+                    random_state=42,
+                    verbose=-1,
+                )
+                model.fit(X_train, y_train)
+                preds = model.predict(X_test)
+                acc = round(float(accuracy_score(y_test, preds)), 4)
+                f1 = round(float(f1_score(y_test, preds, average="weighted", zero_division=0)), 4)
 
-            # Top 5 features by split gain
-            importances = model.feature_importances_
-            sorted_idx = np.argsort(importances)[::-1][:5]
-            for idx in sorted_idx:
-                feature_importances.append({
-                    "feature": numeric_features[idx],
-                    "importance_score": int(importances[idx]),
-                })
-        except Exception as e:
-            metrics = {"algorithm": "LightGBM (Fallback)", "note": str(e)}
+                metrics = {
+                    "algorithm": "LightGBM Classifier",
+                    "accuracy": acc,
+                    "f1_weighted": f1,
+                }
+                if class_weight:
+                    metrics["imbalance_handling"] = "balanced"
 
-    elif HAS_SKLEARN:
-        try:
-            clf = RandomForestClassifier(n_estimators=30, max_depth=5, n_jobs=2, random_state=42)
-            clf.fit(X_train, y_train)
-            preds = clf.predict(X_test)
-            metrics = {
-                "algorithm": "Random Forest (scikit-learn)",
-                "accuracy": round(float(accuracy_score(y_test, preds)), 4),
-                "f1_weighted": round(float(f1_score(y_test, preds, average="weighted", zero_division=0)), 4),
-            }
-            if is_binary and y_test.nunique() == 2:
-                probs = clf.predict_proba(X_test)[:, 1]
-                metrics["roc_auc"] = round(float(roc_auc_score(y_test, probs)), 4)
+                if is_binary and pd.Series(y_test).nunique() == 2 and hasattr(model, "predict_proba"):
+                    probs = model.predict_proba(X_test)[:, 1]
+                    metrics["roc_auc"] = round(float(roc_auc_score(y_test, probs)), 4)
+                    metrics["pr_auc"] = round(float(average_precision_score(y_test, probs)), 4)
 
-            importances = clf.feature_importances_
-            sorted_idx = np.argsort(importances)[::-1][:5]
-            for idx in sorted_idx:
-                feature_importances.append({
-                    "feature": numeric_features[idx],
-                    "importance_score": round(float(importances[idx]), 4),
-                })
-        except Exception as e:
-            metrics = {"algorithm": "Scikit-Learn Fallback", "note": str(e)}
+                importances = model.feature_importances_
+                for idx in np.argsort(importances)[::-1][:5]:
+                    feature_importances.append({"feature": model_features[idx], "importance_score": int(importances[idx])})
+            except Exception as e:
+                metrics = {"algorithm": "LightGBM (Fallback)", "note": str(e)}
+
+        elif HAS_SKLEARN:
+            try:
+                clf = RandomForestClassifier(
+                    n_estimators=30, max_depth=5, class_weight=class_weight, n_jobs=2, random_state=42
+                )
+                clf.fit(X_train, y_train)
+                preds = clf.predict(X_test)
+                metrics = {
+                    "algorithm": "Random Forest (scikit-learn)",
+                    "accuracy": round(float(accuracy_score(y_test, preds)), 4),
+                    "f1_weighted": round(float(f1_score(y_test, preds, average="weighted", zero_division=0)), 4),
+                }
+                if is_binary and pd.Series(y_test).nunique() == 2:
+                    probs = clf.predict_proba(X_test)[:, 1]
+                    metrics["roc_auc"] = round(float(roc_auc_score(y_test, probs)), 4)
+                    metrics["pr_auc"] = round(float(average_precision_score(y_test, probs)), 4)
+
+                importances = clf.feature_importances_
+                for idx in np.argsort(importances)[::-1][:5]:
+                    feature_importances.append({"feature": model_features[idx], "importance_score": round(float(importances[idx]), 4)})
+            except Exception as e:
+                metrics = {"algorithm": "Scikit-Learn Fallback", "note": str(e)}
 
     return {
         "status": "success",
+        "task_type": task_type,
         "target_column": target_col,
+        "categorical_features_encoded": categorical_features,
+        "constant_columns": constant_cols,
+        "leakage_warnings": leakage_warnings,
         "metrics": metrics,
         "top_features": feature_importances,
     }
@@ -305,12 +450,19 @@ def clean_tabular_dataset(
     elif ext in (".jsonl", ".json"):
         df = pd.read_json(input_file, lines=(ext == ".jsonl"))
     else:
-        for enc in ["utf-8", "latin-1", "cp1252", "iso-8859-1"]:
+        file_size = input_file.stat().st_size
+        if file_size > 50 * 1024 * 1024 and HAS_POLARS and pl is not None:
             try:
-                df = pd.read_csv(input_file, encoding=enc)
-                break
+                df = pl.read_csv(input_file, ignore_errors=True).to_pandas()
             except Exception:
-                continue
+                df = None
+        if df is None:
+            for enc in ["utf-8", "latin-1", "cp1252", "iso-8859-1"]:
+                try:
+                    df = pd.read_csv(input_file, encoding=enc)
+                    break
+                except Exception:
+                    continue
 
     if df is None:
         raise ValueError(f"Failed to parse tabular file: {input_file}")
@@ -465,6 +617,11 @@ def clean_tabular_dataset(
             actions_taken.append(f"Generated stratified {train_pct}/{test_pct} train/test partitions for target '{target_col}' (Zero Leakage).")
 
             baseline_results = _train_baseline_model(train_df, test_df, target_col)
+            if baseline_results.get("constant_columns"):
+                actions_taken.append(f"Flagged zero-variance constant column(s): {', '.join(baseline_results['constant_columns'])}")
+            if baseline_results.get("leakage_warnings"):
+                leak_cols = [w["feature"] for w in baseline_results["leakage_warnings"]]
+                actions_taken.append(f"Leakage alert (|r|>=0.98 with target): {', '.join(leak_cols)}")
             if baseline_results.get("status") == "success":
                 algo = baseline_results.get("metrics", {}).get("algorithm", "Model")
                 actions_taken.append(f"Trained baseline {algo}: {baseline_results.get('metrics')}")
@@ -516,8 +673,8 @@ def clean_tabular_dataset(
     except Exception:
         has_parquet = False
 
-    # 11. Top-5 Head Preview & Reclaim Memory
-    preview_records = json.loads(df.head(5).to_json(orient="records"))
+    # 11. Top-25 Head Preview & Reclaim Memory (enables 5/10/25 UI pagination)
+    preview_records = json.loads(df.head(25).to_json(orient="records"))
     del df
     gc.collect()
 

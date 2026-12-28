@@ -28,6 +28,7 @@ from tools.hf_dataset_tool import (
     download_huggingface_dataset as _download_huggingface,
     HF_BENCHMARK_CATALOG,
 )
+from tools.pdf_reader_tool import extract_paper_insights as _extract_paper_insights
 from pipeline.clean_data import run_pipeline_for_dataset, clean_tabular_dataset
 
 # Initialize FastMCP Server
@@ -231,6 +232,15 @@ def trigger_data_pipeline(
         }, indent=2)
 
 
+def extract_paper_insights(pdf_url: str, focus_query: str = "") -> str:
+    """Safely extracts grounded text excerpts from a verified open-access academic PDF."""
+    try:
+        res = _extract_paper_insights(pdf_url=pdf_url, focus_query=focus_query)
+        return json.dumps(res, indent=2)
+    except Exception as exc:
+        return json.dumps({"status": "error", "pdf_url": pdf_url, "error_message": str(exc)}, indent=2)
+
+
 if mcp is not None:
     mcp.tool()(search_academic_papers)
     mcp.tool()(search_openalex_papers)
@@ -238,6 +248,7 @@ if mcp is not None:
     mcp.tool()(find_huggingface_datasets)
     mcp.tool()(inspect_dataset_metadata)
     mcp.tool()(trigger_data_pipeline)
+    mcp.tool()(extract_paper_insights)
 
 
 if __name__ == "__main__":
