@@ -21,6 +21,13 @@ from tools.openalex_tool import search_openalex_papers
 from tools.kaggle_tool import find_kaggle_datasets
 from tools.hf_dataset_tool import find_huggingface_datasets
 from tools.pdf_reader_tool import extract_paper_insights
+from tools.query_utils import (
+    QUERY_ACRONYMS,
+    STOP_PHRASES,
+    GENERIC_SEARCH_STOPWORDS,
+    extract_search_keywords as _extract_search_keywords,
+    expand_search_query as _expand_search_query,
+)
 from ml_research_server import trigger_data_pipeline
 from .factory import get_model_adapter, AMRA_TOOLS_DECLARATIONS
 from .memory import session_memory
@@ -75,67 +82,6 @@ def _inspect_local_schema(dataset_id: str, user_id: Optional[str]) -> Dict[str, 
                 except Exception:
                     return {}
     return {}
-
-QUERY_ACRONYMS: Dict[str, str] = {
-    "gnn": "graph neural network",
-    "llm": "large language model",
-    "sota": "state of the art",
-    "rl": "reinforcement learning",
-    "nlp": "natural language processing",
-    "cv": "computer vision",
-    "fraud": "fraud detection",
-    "churn": "customer churn",
-    "tabular": "tabular dataset classification",
-}
-
-STOP_PHRASES = [
-    "can you find me", "find me", "can you", "please find", "show me", "give me",
-    "search for", "look for", "i want to find", "i need", "looking for",
-    "recent papers on", "papers on", "papers about", "paper on", "paper about",
-    "academic papers on", "literature on", "source datasets for", "source dataset for",
-    "datasets for", "dataset for", "datasets on", "dataset on",
-    "benchmark dataset to", "benchmark dataset", "benchmark to test them",
-    "and clean it", "and clean a", "and download", "to test them", "to test it",
-    "check the durability of the project", "challenge this website",
-    "how does the backend work", "how it works", "what tech is used"
-]
-
-GENERIC_SEARCH_STOPWORDS = {
-    "a", "an", "the", "and", "or", "in", "on", "at", "to", "for", "of", "with",
-    "by", "from", "up", "about", "into", "over", "after", "is", "are", "was",
-    "were", "be", "been", "being", "have", "has", "had", "do", "does", "did",
-    "can", "could", "will", "would", "should", "some", "any", "this", "that",
-    "these", "those", "my", "your", "its", "their", "our", "all", "both",
-    "each", "few", "more", "most", "other", "such", "only", "own", "same",
-    "so", "than", "too", "very", "just", "now", "paper", "papers",
-    "dataset", "datasets", "data", "benchmark", "benchmarks", "clean",
-    "cleaned", "cleaning", "recent", "sota", "source", "find", "search"
-}
-
-
-def _extract_search_keywords(raw_text: str) -> str:
-    """Strips conversational boilerplate and isolates the actual research domain/subject."""
-    cleaned = raw_text.lower()
-    for phrase in STOP_PHRASES:
-        cleaned = cleaned.replace(phrase, " ")
-    cleaned = re.sub(r"[^\w\s-]", " ", cleaned)
-    words = [w for w in cleaned.split() if w not in GENERIC_SEARCH_STOPWORDS and len(w) > 2]
-    keywords = " ".join(words).strip()
-    return keywords if keywords else raw_text.strip()
-
-
-def _expand_search_query(raw_query: str) -> str:
-    """Expands domain abbreviations to maximize search recall across repositories."""
-    tokens = raw_query.lower().split()
-    expanded = []
-    for t in tokens:
-        clean_t = re.sub(r"[^\w]", "", t)
-        if clean_t in QUERY_ACRONYMS:
-            expanded.append(QUERY_ACRONYMS[clean_t])
-        else:
-            expanded.append(t)
-    return " ".join(expanded)
-
 
 class AgentOrchestrator:
     """Orchestrates research discovery, tool dispatch, and streaming events."""
