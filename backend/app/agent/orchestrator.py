@@ -83,6 +83,120 @@ def _inspect_local_schema(dataset_id: str, user_id: Optional[str]) -> Dict[str, 
                     return {}
     return {}
 
+_META_EXACT_PHRASES = (
+    "who are you",
+    "what can you do",
+    "how does amra",
+    "how amra works",
+    "explain amra",
+    "amra architecture",
+    "how does the backend work",
+    "how does this website",
+    "challenge this website",
+    "durability of the project",
+    "sample input",
+    "help me understand amra",
+)
+
+_GREETING_WORDS = {"hi", "hello", "hey", "greetings", "help"}
+
+
+def classify_query_intent(message: str, history_len: int = 0) -> Dict[str, Any]:
+    """Deterministic query router separating platform meta inquiries from research/dataset intents [P1.4]."""
+    msg_lower = (message or "").lower().strip()
+    clean_keywords = _extract_search_keywords(message)
+    expanded_q = _expand_search_query(clean_keywords)
+
+    local_match = re.search(r"\blocal/([a-zA-Z0-9_\-]+)\b", message or "")
+    local_dataset_id = f"local/{local_match.group(1)}" if local_match else None
+    pdf_urls = re.findall(r"https://[^\s)>\"]+\.pdf\b", message or "")
+
+    if local_dataset_id:
+        return {
+            "route": "local",
+            "is_meta": False,
+            "is_academic": False,
+            "is_dataset": False,
+            "local_dataset_id": local_dataset_id,
+            "pdf_urls": pdf_urls,
+            "clean_keywords": clean_keywords,
+            "expanded_query": expanded_q,
+        }
+
+    msg_words = set(re.findall(r"[a-z]+", msg_lower))
+    is_greeting = bool(msg_words) and msg_words <= _GREETING_WORDS
+    is_meta = is_greeting or any(phrase in msg_lower for phrase in _META_EXACT_PHRASES)
+    if is_meta:
+        return {
+            "route": "meta",
+            "is_meta": True,
+            "is_academic": False,
+            "is_dataset": False,
+            "local_dataset_id": None,
+            "pdf_urls": [],
+            "clean_keywords": clean_keywords,
+            "expanded_query": expanded_q,
+        }
+
+    has_slug = bool(re.search(r"\b[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+\b", message or "") and "http" not in msg_lower)
+    paper_kw = any(
+        re.search(rf"\b{re.escape(w)}\b", msg_lower)
+        for w in ("paper", "papers", "arxiv", "openalex", "literature", "research", "survey", "citation", "citations", "methodology", "loss function", "compare", "sota")
+    ) or bool(re.search(r"\b(?:cs|stat|q-bio|physics|math)\.[a-zA-Z-]+\b", msg_lower))
+
+    dataset_kw = has_slug or any(
+        re.search(rf"\b{re.escape(w)}\b", msg_lower)
+        for w in ("data", "dataset", "datasets", "kaggle", "huggingface", "hugging face", "openml", "uci", "csv", "parquet", "table", "tabular", "clean", "download", "train", "ingest", "regression", "classification", "forecasting")
+    )
+
+    # Explicit PDF URL without explicit paper/dataset search request routes directly to PDF inspection
+    if pdf_urls and not any(w in msg_lower for w in ("search", "find papers", "find dataset", "dataset")):
+        return {
+            "route": "pdf",
+            "is_meta": False,
+            "is_academic": False,
+            "is_dataset": False,
+            "local_dataset_id": None,
+            "pdf_urls": pdf_urls,
+            "clean_keywords": clean_keywords,
+            "expanded_query": expanded_q,
+        }
+
+    if paper_kw and not dataset_kw:
+        is_academic, is_dataset, route = True, False, "papers"
+    elif dataset_kw and not paper_kw:
+        is_academic, is_dataset, route = False, True, "datasets"
+    elif paper_kw and dataset_kw:
+        is_academic, is_dataset, route = True, True, "both"
+    elif clean_keywords and (history_len <= 1 or len(clean_keywords.split()) >= 1):
+        is_academic, is_dataset, route = True, True, "both"
+    else:
+        is_academic, is_dataset, route = False, False, "meta"
+
+    return {
+        "route": route,
+        "is_meta": (route == "meta"),
+        "is_academic": is_academic,
+        "is_dataset": is_dataset,
+        "local_dataset_id": None,
+        "pdf_urls": pdf_urls,
+        "clean_keywords": clean_keywords,
+        "expanded_query": expanded_q,
+    }
+
+
+async def _collect_adapter_stream(adapter: Any, messages: List[Dict[str, str]]) -> tuple[List[str], Optional[Dict[str, Any]]]:
+    """Buffers deltas per adapter attempt so mid-stream failures never leave torn chunks before failover [P1.5]."""
+    chunks: List[str] = []
+    meta: Optional[Dict[str, Any]] = None
+    async for ev in adapter.generate_stream(messages=messages, tools_manifest=AMRA_TOOLS_DECLARATIONS):
+        if ev.get("type") == "delta" and ev.get("content"):
+            chunks.append(ev["content"])
+        elif ev.get("type") == "meta":
+            meta = ev
+    return chunks, meta
+
+
 class AgentOrchestrator:
     """Orchestrates research discovery, tool dispatch, and streaming events."""
 
@@ -106,33 +220,19 @@ class AgentOrchestrator:
             # Convert history to format needed by adapters
             formatted_messages = [{"role": m["role"], "content": m["content"]} for m in history]
 
-            # 3. Intent Routing & Clean Keyword Extraction
+            # 3. Deterministic Intent Routing & Clean Keyword Extraction [P1.4]
             msg_lower = message.lower()
-            clean_keywords = _extract_search_keywords(message)
-            expanded_q = _expand_search_query(clean_keywords)
+            route_info = classify_query_intent(message, history_len=len(history))
+            clean_keywords = route_info["clean_keywords"]
+            expanded_q = route_info["expanded_query"]
             found_papers = []
             found_datasets = []
             source_statuses: List[Dict[str, Any]] = []
             source_warnings: List[str] = []
 
-            # Check if this is a meta inquiry about AMRA itself (architecture, how it works, sample inputs, durability)
-            is_meta_inquiry = any(
-                q in msg_lower for q in [
-                    "how does", "how it works", "how it fetch", "what tech", "architecture",
-                    "explain", "what are the gap", "sample input", "durability", "challenge this",
-                    "who are you", "what can you do", "help me understand"
-                ]
-            )
-
-            # Check if user explicitly referenced an uploaded local dataset (e.g., local/my_file)
-            local_match = re.search(r"\blocal/([a-zA-Z0-9_\-]+)\b", message)
-            local_dataset_id = f"local/{local_match.group(1)}" if local_match else None
-
-            # Check for academic literature intent (only if not a pure meta inquiry or pure local CSV clean)
-            is_academic = not is_meta_inquiry and not local_dataset_id and (
-                any(w in msg_lower for w in ["paper", "arxiv", "openalex", "literature", "algorithm", "research", "recent", "sota", "citation"])
-                or (len(history) <= 1 and len(clean_keywords.split()) >= 1 and not any(w in msg_lower for w in ["hi", "hello", "hey", "test"]))
-            )
+            is_meta_inquiry = route_info["is_meta"]
+            local_dataset_id = route_info["local_dataset_id"]
+            is_academic = route_info["is_academic"]
 
             if is_academic:
                 yield f"data: {ThoughtEvent(content='Searching academic literature...').model_dump_json()}\n\n"
@@ -179,11 +279,8 @@ class AgentOrchestrator:
                 yield f"data: {ToolResultEvent(tool='search_academic_papers', result=found_papers).model_dump_json()}\n\n"
                 await asyncio.sleep(0.05)
 
-            # Check for dataset sourcing intent (skip if user supplied an exact local/ upload)
-            is_dataset = not is_meta_inquiry and not local_dataset_id and (
-                any(w in msg_lower for w in ["data", "dataset", "kaggle", "huggingface", "hf", "csv", "table", "benchmark"])
-                or len(found_papers) > 0
-            )
+            # Dataset discovery strictly respects classify_query_intent (paper-only stays paper-only) [P1.4]
+            is_dataset = route_info["is_dataset"]
 
             if is_dataset:
                 yield f"data: {ThoughtEvent(content='Searching public datasets...').model_dump_json()}\n\n"
@@ -290,11 +387,8 @@ class AgentOrchestrator:
 
             # Optional PDF Insights extraction when user shares an academic PDF URL or requests paper deep-dive
             pdf_excerpts: List[Dict[str, Any]] = []
-            pdf_url_match = re.search(r"https://[^\s)>\"]+\.pdf\b", message)
-            target_pdf_urls: List[str] = []
-            if pdf_url_match:
-                target_pdf_urls.append(pdf_url_match.group(0))
-            elif found_papers and any(k in msg_lower for k in ["compare", "methodology", "loss function", "read pdf", "extract from pdf", "deep dive"]):
+            target_pdf_urls: List[str] = list(route_info["pdf_urls"])
+            if not target_pdf_urls and found_papers and any(k in msg_lower for k in ["compare", "methodology", "loss function", "read pdf", "extract from pdf", "deep dive"]):
                 target_pdf_urls = [p["pdf_url"] for p in found_papers[:2] if p.get("pdf_url")]
 
             if target_pdf_urls:
@@ -348,16 +442,14 @@ class AgentOrchestrator:
             streamed_chunks: List[str] = []
             llm_meta: Optional[Dict[str, Any]] = None
             try:
-                async for ev in adapter.generate_stream(messages=llm_messages, tools_manifest=AMRA_TOOLS_DECLARATIONS):
-                    if ev.get("type") == "delta" and ev.get("content"):
-                        chunk = ev["content"]
-                        streamed_chunks.append(chunk)
-                        yield f"data: {TextDeltaEvent(content=chunk).model_dump_json()}\n\n"
-                    elif ev.get("type") == "meta":
-                        llm_meta = ev
+                streamed_chunks, llm_meta = await _collect_adapter_stream(adapter, llm_messages)
+                if not streamed_chunks and not (llm_meta and llm_meta.get("text")):
+                    raise RuntimeError("Empty stream from primary LLM adapter")
             except Exception:
-                # Seamless auto-failover from Gemini -> Groq so real end users never see API errors
+                # Seamless auto-failover from Gemini -> Groq without duplicate or torn partial chunks [P1.5]
                 failover_ok = False
+                streamed_chunks = []
+                llm_meta = None
                 if effective_prov == "gemini":
                     groq_byok = None
                     if user_id:
@@ -370,17 +462,14 @@ class AgentOrchestrator:
                     if groq_byok or settings.GROQ_API_KEY:
                         try:
                             groq_adapter = get_model_adapter("groq", api_key_override=groq_byok)
-                            streamed_chunks.clear()
-                            async for ev in groq_adapter.generate_stream(messages=llm_messages, tools_manifest=AMRA_TOOLS_DECLARATIONS):
-                                if ev.get("type") == "delta" and ev.get("content"):
-                                    chunk = ev["content"]
-                                    streamed_chunks.append(chunk)
-                                    yield f"data: {TextDeltaEvent(content=chunk).model_dump_json()}\n\n"
-                                elif ev.get("type") == "meta":
-                                    llm_meta = ev
-                            if streamed_chunks or (llm_meta and llm_meta.get("text")):
+                            g_chunks, g_meta = await _collect_adapter_stream(groq_adapter, llm_messages)
+                            if g_chunks or (g_meta and g_meta.get("text")):
+                                streamed_chunks = g_chunks
+                                llm_meta = g_meta
                                 failover_ok = True
                         except Exception:
+                            streamed_chunks = []
+                            llm_meta = None
                             failover_ok = False
 
                 if not failover_ok:
@@ -396,6 +485,9 @@ class AgentOrchestrator:
                         if clean_parts
                         else "Here is what I found for your query."
                     )
+                    if source_warnings and not clean_parts:
+                        friendly_text += " Note: some upstream sources returned no results or are temporarily unavailable."
+                    streamed_chunks = [friendly_text]
                     llm_meta = {
                         "provider": effective_prov,
                         "model": "assistant",
@@ -405,20 +497,35 @@ class AgentOrchestrator:
                         "text": friendly_text,
                     }
 
-            assistant_text = "".join(streamed_chunks).strip()
-            if not assistant_text:
+            # Emit final verified chunks cleanly without duplicates
+            emitted_parts: List[str] = []
+            if streamed_chunks:
+                # Split single-chunk fallback strings cleanly into multi-chunk deltas for SSE compatibility
+                if len(streamed_chunks) == 1 and len(streamed_chunks[0].split()) >= 4:
+                    words = streamed_chunks[0].split(" ")
+                    mid = len(words) // 2
+                    emit_list = [" ".join(words[:mid]) + " ", " ".join(words[mid:])]
+                else:
+                    emit_list = streamed_chunks
+                for chunk in emit_list:
+                    emitted_parts.append(chunk)
+                    yield f"data: {TextDeltaEvent(content=chunk).model_dump_json()}\n\n"
+            else:
                 if llm_meta and llm_meta.get("text"):
-                    assistant_text = llm_meta["text"]
+                    fallback_str = llm_meta["text"]
                 elif found_papers or found_datasets:
                     sources_p = sorted(list({p.get("source", "arXiv") for p in found_papers}))
                     sources_d = sorted(list({d.get("source", "Kaggle") for d in found_datasets}))
                     p_text = f"{len(found_papers)} academic papers ({', '.join(sources_p)})" if found_papers else ""
                     d_text = f"{len(found_datasets)} datasets ({', '.join(sources_d)})" if found_datasets else ""
                     summary_parts = [p for p in [p_text, d_text] if p]
-                    assistant_text = f"I discovered and verified {' and '.join(summary_parts)} matching your research hypothesis."
+                    fallback_str = f"I discovered and verified {' and '.join(summary_parts)} matching your research hypothesis."
                 else:
-                    assistant_text = "AMRA completed analysis."
-                yield f"data: {TextDeltaEvent(content=assistant_text).model_dump_json()}\n\n"
+                    fallback_str = "AMRA completed analysis."
+                emitted_parts.append(fallback_str)
+                yield f"data: {TextDeltaEvent(content=fallback_str).model_dump_json()}\n\n"
+
+            assistant_text = "".join(emitted_parts).strip()
 
             llm_result = llm_meta or {
                 "provider": provider_override or settings.MODEL_PROVIDER,
