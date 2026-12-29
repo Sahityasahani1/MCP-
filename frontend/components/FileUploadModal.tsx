@@ -279,8 +279,7 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                 <span>DATASET UPLOADED SUCCESSFULLY</span>
               </div>
               <p className="font-mono text-xs text-slate-700 mt-2">
-                Saved to:{" "}
-                <code className="bg-slate-200 px-1 font-bold">data/raw/{uploadResult.filename}</code>
+                Uploaded <strong>{uploadResult.filename}</strong> — ready for analysis!
               </p>
             </div>
 

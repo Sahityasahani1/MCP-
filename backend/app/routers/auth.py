@@ -131,6 +131,18 @@ async def get_current_user_profile(user: Dict[str, Any] = Depends(get_current_us
     return {"user": user}
 
 
+@router.get("/providers")
+async def get_auth_providers():
+    """Returns configured authentication providers so login UI hides unavailable options in production."""
+    return {
+        "local": True,
+        "allow_dev_oauth": bool(settings.ALLOW_DEV_OAUTH),
+        "google": bool(settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET),
+        "github": bool(settings.GITHUB_CLIENT_ID and settings.GITHUB_CLIENT_SECRET),
+        "microsoft": bool(settings.MICROSOFT_CLIENT_ID and settings.MICROSOFT_CLIENT_SECRET),
+    }
+
+
 class BYOKCredentialRequest(BaseModel):
     provider: str = Field(..., description="One of: gemini, groq, kaggle_username, kaggle_key, hf_token")
     api_key: str = Field(..., min_length=4, max_length=512, description="Secret credential value (encrypted at rest)")

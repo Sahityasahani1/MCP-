@@ -41,8 +41,8 @@ export const DatasetCard: React.FC<DatasetProps> = ({ dataset, onClean }) => {
           </div>
 
           {dataset.is_mock_demo && (
-            <span className="bg-[#FF00FF] text-black border-2 border-black font-mono font-black text-[10px] px-2 py-0.5 uppercase shadow-[2px_2px_0_#000000]">
-              BENCHMARK CATALOG
+            <span className="bg-white text-black border-2 border-black font-mono font-black text-[10px] px-2 py-0.5 uppercase shadow-[2px_2px_0_#000000]">
+              CURATED SAMPLE
             </span>
           )}
 
@@ -73,9 +73,6 @@ export const DatasetCard: React.FC<DatasetProps> = ({ dataset, onClean }) => {
           <h4 className="text-black font-black text-base uppercase leading-snug">
             {dataset.title}
           </h4>
-          <code className="mono text-xs font-black bg-slate-100 text-black px-2 py-0.5 border-2 border-black mt-1.5 inline-block">
-            ID: {dataset.dataset_id}
-          </code>
 
           {dataset.tags && dataset.tags.length > 0 && (
             <div className="flex flex-wrap gap-1.5 mt-2.5">

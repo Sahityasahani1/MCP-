@@ -108,7 +108,9 @@ class GeminiAdapter(BaseLLMAdapter):
         tools_manifest: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         payload, last_user_msg = self._build_payload(messages)
-        models_to_try = [self.model_name] + [m for m in ["gemini-2.5-flash", "gemini-2.0-flash"] if m != self.model_name]
+        models_to_try = [m for m in [self.model_name, "gemini-2.5-flash", "gemini-2.5-flash-lite"] if m and "3.8" not in m and "3.5" not in m]
+        if not models_to_try:
+            models_to_try = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
         headers = {"Content-Type": "application/json", "x-goog-api-key": self.api_key}
         last_error = None
 

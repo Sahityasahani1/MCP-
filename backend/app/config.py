@@ -77,6 +77,18 @@ class Settings(BaseSettings):
         "http://localhost:3001",
         "http://127.0.0.1:3001",
     ]
+    CORS_ALLOWED_ORIGINS: str = os.getenv("CORS_ALLOWED_ORIGINS", "")
+
+    def get_cors_origins(self) -> list[str]:
+        """Returns deduplicated CORS allowed origins combining defaults, APP_BASE_URL, and CORS_ALLOWED_ORIGINS."""
+        origins = list(self.ALLOWED_ORIGINS)
+        if self.APP_BASE_URL:
+            origins.append(self.APP_BASE_URL.strip().rstrip("/"))
+        for extra in self.CORS_ALLOWED_ORIGINS.split(","):
+            cleaned = extra.strip().rstrip("/")
+            if cleaned:
+                origins.append(cleaned)
+        return list(dict.fromkeys(origins))
     
     class Config:
         env_file = ".env"

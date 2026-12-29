@@ -90,7 +90,7 @@ export default function SettingsPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Save failed");
       setInputs((prev) => ({ ...prev, [providerId]: "" }));
-      setStatusMsg(`Encrypted credential saved for ${providerId.toUpperCase()}.`);
+      setStatusMsg(`Saved key for ${providerId.toUpperCase()}.`);
       await loadData();
     } catch (e: any) {
       setErrorMsg(e.message);
@@ -141,7 +141,7 @@ export default function SettingsPage() {
         headers: getAuthHeaders(),
       });
       if (res.ok) {
-        setStatusMsg(`Deleted artifact ${filename}.`);
+        setStatusMsg(`Removed ${filename}.`);
         await loadData();
       }
     } catch (e: any) {
@@ -164,10 +164,10 @@ export default function SettingsPage() {
           </div>
           <div>
             <h1 className="text-xl md:text-2xl font-black uppercase tracking-tight">
-              WORKSPACE SETTINGS &amp; ARTIFACTS
+              ACCOUNT SETTINGS &amp; FILES
             </h1>
             <p className="font-mono text-xs font-bold text-slate-600 uppercase">
-              Encrypted BYOK API Keys (Fernet AES) &amp; Tenant Dataset Manager
+              Manage your personal API keys and downloaded datasets
             </p>
           </div>
         </div>
@@ -199,7 +199,7 @@ export default function SettingsPage() {
           <div className="flex items-center gap-2 pb-3 border-b-4 border-black mb-4">
             <ShieldCheck className="w-5 h-5" />
             <h2 className="font-mono text-sm font-black uppercase">
-              BRING YOUR OWN KEYS (ENCRYPTED AT REST)
+              PERSONAL API KEYS (OPTIONAL)
             </h2>
           </div>
 
@@ -212,9 +212,9 @@ export default function SettingsPage() {
                     <div className="font-mono text-xs font-black uppercase">{prov.label}</div>
                     <div className="font-mono text-[10px] font-bold mt-0.5">
                       {saved ? (
-                        <span className="bg-[#00FF00] px-1.5 py-0.5 border border-black">CONFIGURED (ENCRYPTED)</span>
+                        <span className="bg-[#00FF00] px-1.5 py-0.5 border border-black">SAVED</span>
                       ) : (
-                        <span className="text-slate-500">USING SERVER DEFAULT / NONE</span>
+                        <span className="text-slate-500">USING DEFAULT WORKSPACE KEY</span>
                       )}
                     </div>
                   </div>
@@ -254,14 +254,14 @@ export default function SettingsPage() {
             <div className="flex items-center gap-2">
               <Database className="w-5 h-5" />
               <h2 className="font-mono text-sm font-black uppercase">
-                YOUR PROCESSED DATASET ARTIFACTS ({artifacts.length})
+                YOUR PREPARED DATASETS ({artifacts.length})
               </h2>
             </div>
           </div>
 
           {artifacts.length === 0 ? (
             <div className="p-6 border-2 border-dashed border-black text-center font-mono text-xs text-slate-600 uppercase">
-              No processed artifacts found for your account yet.
+              No prepared datasets yet. Upload or clean a dataset in chat to see it here.
             </div>
           ) : (
             <div className="overflow-x-auto border-4 border-black">

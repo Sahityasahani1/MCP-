@@ -166,23 +166,23 @@ print(classification_report(df_test[target_col], preds))
           </div>
           <div>
             <h4 className="text-black font-black text-base md:text-lg uppercase">
-              {data.output_filename}
+              {(data.dataset_name || data.output_filename || "Dataset").replace(/[_-]+/g, " ")} — Cleaned Data
             </h4>
             {data.target_column && (
               <div className="flex items-center gap-2 flex-wrap mt-1">
                 <span className="mono text-xs font-black bg-[#FF00FF] text-black px-2 py-0.5 border-2 border-black shadow-[2px_2px_0_#000000] inline-flex items-center gap-1">
                   <Target className="w-3 h-3" />
-                  TARGET: {data.target_column}
+                  PREDICTING: {data.target_column}
                 </span>
               </div>
             )}
           </div>
         </div>
 
-        {/* Health Score Metric Badge */}
+        {/* Data Quality Metric Badge */}
         <div className="flex items-center gap-2 bg-[#00FF00] text-black px-3 py-1.5 border-3 border-black shadow-[3px_3px_0_#000000] font-mono font-black text-sm uppercase">
           <Activity className="w-5 h-5 text-black" aria-hidden="true" />
-          <span>HEALTH: {scoreAfter.toFixed(1)}/100</span>
+          <span>QUALITY: {scoreAfter.toFixed(1)}/100</span>
           {delta > 0 && (
             <span className="bg-black text-white px-1.5 py-0.5 text-xs ml-1">
               (+{delta.toFixed(1)})
@@ -206,13 +206,13 @@ print(classification_report(df_test[target_col], preds))
           </div>
         </div>
         <div className="bg-[#FFFF00] p-3 border-3 border-black shadow-[3px_3px_0_#000000]">
-          <div className="font-mono text-[10px] font-black uppercase text-black">NULLS RESOLVED</div>
+          <div className="font-mono text-[10px] font-black uppercase text-black">MISSING FIXED</div>
           <div className="text-black font-black text-lg mt-0.5">
             {data.stats_before?.null_count || "0"}
           </div>
         </div>
         <div className="bg-[#FFFF00] p-3 border-3 border-black shadow-[3px_3px_0_#000000]">
-          <div className="font-mono text-[10px] font-black uppercase text-black">DUPLICATES DROPPED</div>
+          <div className="font-mono text-[10px] font-black uppercase text-black">DUPLICATES REMOVED</div>
           <div className="text-black font-black text-lg mt-0.5">
             {data.stats_before?.duplicate_count || "0"}
           </div>
@@ -239,7 +239,7 @@ print(classification_report(df_test[target_col], preds))
               : "bg-white text-black hover:bg-[#FFFF00]"
           }`}
         >
-          SCHEMA TYPES ({Object.keys(data.column_types || {}).length})
+          COLUMNS ({Object.keys(data.column_types || {}).length})
         </button>
         {baseline && baseline.status === "success" && (
           <button
@@ -251,7 +251,7 @@ print(classification_report(df_test[target_col], preds))
             }`}
           >
             <Zap className="w-3.5 h-3.5" />
-            BASELINE AUTOML
+            MODEL RESULTS
           </button>
         )}
         <button
@@ -262,7 +262,7 @@ print(classification_report(df_test[target_col], preds))
               : "bg-white text-black hover:bg-[#FFFF00]"
           }`}
         >
-          ACTIONS ({data.actions_taken?.length || 0})
+          WHAT WE DID ({data.actions_taken?.length || 0})
         </button>
       </div>
 
@@ -403,7 +403,7 @@ print(classification_report(df_test[target_col], preds))
             <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-black pb-3">
               <div className="font-mono font-black text-sm uppercase flex items-center gap-2">
                 <BarChart2 className="w-4 h-4 text-[#0000FF]" />
-                <span>MODEL: {baseline.metrics?.algorithm || "LightGBM Classifier"}</span>
+                <span>BASELINE MODEL BENCHMARK</span>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs font-mono font-bold">
                 {baseline.metrics?.roc_auc !== undefined && (
@@ -450,12 +450,12 @@ print(classification_report(df_test[target_col], preds))
                 {baseline.leakage_warnings?.map((lw, i) => (
                   <div key={i} className="flex items-center gap-1.5 font-bold text-black">
                     <AlertTriangle className="w-3.5 h-3.5 text-[#FF0000] shrink-0" />
-                    <span>LEAKAGE WARNING ({lw.feature}): {lw.warning}</span>
+                    <span>DATA NOTE ({lw.feature}): {lw.warning}</span>
                   </div>
                 ))}
                 {baseline.constant_columns && baseline.constant_columns.length > 0 && (
                   <div className="font-bold text-slate-800">
-                    CONSTANT COLUMNS EXCLUDED: {baseline.constant_columns.join(", ")}
+                    UNCHANGED COLUMNS SKIPPED: {baseline.constant_columns.join(", ")}
                   </div>
                 )}
               </div>
@@ -463,7 +463,7 @@ print(classification_report(df_test[target_col], preds))
 
             {/* Top 5 Feature Importances */}
             <div>
-              <h5 className="font-mono font-black text-xs uppercase mb-2">TOP 5 FEATURE IMPORTANCES (GAIN/SPLITS):</h5>
+              <h5 className="font-mono font-black text-xs uppercase mb-2">TOP 5 PREDICTIVE COLUMNS:</h5>
               <div className="space-y-2">
                 {(baseline.top_features || []).map((feat, idx) => {
                   const maxScore = Math.max(...(baseline.top_features || []).map((f) => f.importance_score), 1);
@@ -513,12 +513,12 @@ print(classification_report(df_test[target_col], preds))
           {copiedPython ? (
             <>
               <Check className="w-3.5 h-3.5 text-[#00FF00]" aria-hidden="true" />
-              <span className="text-[#00FF00]">PYTHON SCRIPT COPIED!</span>
+              <span className="text-[#00FF00]">CODE COPIED!</span>
             </>
           ) : (
             <>
               <Code className="w-3.5 h-3.5 text-yellow-300" aria-hidden="true" />
-              <span>COPY PYTHON LOADER</span>
+              <span>COPY CODE</span>
             </>
           )}
         </button>
@@ -530,7 +530,7 @@ print(classification_report(df_test[target_col], preds))
           className="button bg-[#FFFF00] text-black hover:bg-black hover:text-[#FFFF00] px-4 py-2 font-mono font-black uppercase text-xs shadow-[3px_3px_0_#000000] inline-flex items-center gap-1.5 cursor-pointer border-2 border-black"
         >
           <Download className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>EXPERIMENT .PY</span>
+          <span>PYTHON SCRIPT</span>
         </button>
 
         <button
@@ -541,7 +541,7 @@ print(classification_report(df_test[target_col], preds))
           className="button button--blue px-4 py-2 font-black uppercase text-xs shadow-[3px_3px_0_#000000] inline-flex items-center gap-1.5 cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>CLEAN CSV</span>
+          <span>CSV</span>
         </button>
 
         {data.output_parquet_filepath && (
@@ -566,7 +566,7 @@ print(classification_report(df_test[target_col], preds))
             className="button button--green px-4 py-2 font-black uppercase text-xs shadow-[3px_3px_0_#000000] inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>TRAIN PARQUET (80%)</span>
+            <span>TRAINING SET (80%)</span>
           </button>
         )}
 
@@ -579,7 +579,7 @@ print(classification_report(df_test[target_col], preds))
             className="button bg-[#FF00FF] text-black px-4 py-2 font-black uppercase text-xs shadow-[3px_3px_0_#000000] inline-flex items-center gap-1.5 cursor-pointer border-2 border-black"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>TEST PARQUET (20%)</span>
+            <span>TEST SET (20%)</span>
           </button>
         )}
       </div>

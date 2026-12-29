@@ -188,7 +188,7 @@ export const SessionSidebar: React.FC<SessionSidebarProps> = ({
 
         {/* Footer Info */}
         <div className="pt-3 border-t-3 border-black text-[10px] font-mono font-black uppercase text-neutral-600 text-center">
-          SQLITE WAL SESSION STORE // AMRA v2.0
+          SAVED RESEARCH HISTORY
         </div>
       </aside>
 

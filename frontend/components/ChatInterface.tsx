@@ -8,7 +8,6 @@ import {
   Brain,
   Cpu,
   Database,
-  DollarSign,
   Square,
   AlertTriangle,
   X,
@@ -17,10 +16,8 @@ import {
   UploadCloud,
   LogOut,
   LogIn,
-  Cloud,
-  KeyRound,
+  Settings,
   ArrowDown,
-  ChevronDown,
   CheckCircle2,
 } from "lucide-react";
 import { consumeSSEStream, getApiBaseUrl, getAuthHeaders } from "../lib/sse-client";
@@ -32,7 +29,6 @@ import { SessionSidebar } from "./SessionSidebar";
 import { DossierExport } from "./DossierExport";
 import { FileUploadModal } from "./FileUploadModal";
 import { MarkdownRenderer } from "./MarkdownRenderer";
-import { HealthBadge } from "./HealthBadge";
 
 interface Message {
   id: string;
@@ -43,39 +39,55 @@ interface Message {
   datasets?: any[];
   approvalRequest?: any;
   pipelineResult?: any;
-  costAudit?: any;
 }
 
 const STARTER_PRESETS = [
   {
-    label: "🔍 SOTA GNNs for Fraud",
+    label: "🔍 Fraud Detection Research",
     prompt:
       "Find state-of-the-art papers on Graph Neural Networks for financial fraud detection and locate a verified benchmark dataset.",
-    tag: "LITERATURE + DATASET",
+    tag: "PAPERS + DATA",
     tagColor: "bg-[#FFFF00]",
   },
   {
-    label: "📊 Source Churn & LightGBM",
+    label: "📊 Customer Churn Analysis",
     prompt:
-      "Search for a telecom customer churn dataset and run the automated LightGBM baseline data cleaning pipeline.",
-    tag: "DATA CLEANING + ML",
+      "Search for a telecom customer churn dataset and run the automated data cleaning and baseline model pipeline.",
+    tag: "CLEAN + MODEL",
     tagColor: "bg-[#00FF00]",
   },
   {
-    label: "⚡ Vision Transformers",
+    label: "⚡ Vision & Multimodal AI",
     prompt:
-      "Survey recent high-citation papers on Vision Transformers and Multi-Modal Foundation Models with verified OA PDFs.",
-    tag: "ARXIV + OPENALEX",
+      "Survey recent high-citation papers on Vision Transformers and Multi-Modal Foundation Models with free downloadable PDFs.",
+    tag: "LITERATURE REVIEW",
     tagColor: "bg-[#00FFFF]",
   },
   {
-    label: "🧹 Clean Fraud & Export Parquet",
+    label: "🧹 Prepare Fraud Dataset",
     prompt:
-      "Download the credit card fraud dataset, perform IQR outlier winsorization, zero-leakage 80/20 train/test split, and export full Parquet partitions.",
-    tag: "PIPELINE ENGINE",
+      "Download the credit card fraud dataset, clean missing values and extreme outliers, split into training and testing sets, and train a quick baseline model.",
+    tag: "DATA PREP",
     tagColor: "bg-[#FF00FF]",
   },
 ];
+
+function toFriendlyError(raw: string): string {
+  const lower = (raw || "").toLowerCase();
+  if (lower.includes("401") || lower.includes("unauthorized") || lower.includes("token")) {
+    return "Your session expired. Please sign in again to continue.";
+  }
+  if (lower.includes("quota") || lower.includes("rate limit") || lower.includes("429")) {
+    return "The AI assistant is temporarily busy. Please try again in a few seconds.";
+  }
+  if (lower.includes("network") || lower.includes("failed to fetch") || lower.includes("connection")) {
+    return "Could not connect to the workspace server. Please make sure it is running and try again.";
+  }
+  if (lower.includes("{") || lower.includes("api") || lower.includes("404") || lower.includes("500") || lower.length > 140) {
+    return "Something went wrong while processing your request. Please try again.";
+  }
+  return raw;
+}
 
 export const ChatInterface: React.FC = () => {
   const [messages, setMessages] = useState<Message[]>([
@@ -83,11 +95,11 @@ export const ChatInterface: React.FC = () => {
       id: "welcome",
       role: "assistant",
       content:
-        "Welcome to AMRA. Search peer-reviewed literature (arXiv & OpenAlex) and datasets (Kaggle & Hugging Face), or upload a CSV to clean and run baseline AutoML modeling.",
+        "Welcome to **AMRA**. Ask a research question to discover peer-reviewed papers and datasets, or upload a spreadsheet to clean data and train a quick baseline model.",
     },
   ]);
   const [input, setInput] = useState("");
-  const [provider, setProvider] = useState<"gemini" | "groq" | "ollama">("gemini");
+  const [provider] = useState<"gemini" | "groq" | "ollama">("gemini");
   const [isStreaming, setIsStreaming] = useState(false);
   const [currentThought, setCurrentThought] = useState<string | null>(null);
   const [activeError, setActiveError] = useState<string | null>(null);
@@ -329,11 +341,6 @@ export const ChatInterface: React.FC = () => {
             )
           );
         },
-        onCostAudit: (audit) => {
-          setMessages((prev) =>
-            prev.map((m) => (m.id === assistantMsgId ? { ...m, costAudit: audit } : m))
-          );
-        },
         onComplete: () => {
           setIsStreaming(false);
           setCurrentThought(null);
@@ -343,11 +350,12 @@ export const ChatInterface: React.FC = () => {
           setIsStreaming(false);
           setCurrentThought(null);
           abortControllerRef.current = null;
-          setActiveError(err);
+          const cleanErr = toFriendlyError(err);
+          setActiveError(cleanErr);
           setMessages((prev) =>
             prev.map((m) =>
               m.id === assistantMsgId
-                ? { ...m, content: `CRITICAL EXECUTION ERROR: ${err}` }
+                ? { ...m, content: cleanErr }
                 : m
             )
           );
@@ -383,21 +391,19 @@ export const ChatInterface: React.FC = () => {
   };
 
   const handleUploadSuccess = (datasetId: string, filename: string, previewInfo?: any) => {
-    const promptText = `Clean and profile uploaded tabular dataset ${datasetId} (${filename}) with LightGBM baseline modeling`;
-    setInput(promptText);
+    const promptText = `Clean and analyze uploaded dataset ${datasetId} (${filename})`;
     executeQuery(promptText);
   };
 
   const handleCleanDataset = (datasetId: string) => {
-    const promptText = `Clean and profile dataset ${datasetId} with LightGBM baseline modeling`;
-    setInput(promptText);
+    const promptText = `Clean and analyze dataset ${datasetId}`;
     executeQuery(promptText);
   };
 
   const handleApprovePipeline = async (token: string, messageId: string, customRecipe?: any) => {
     setActiveError(null);
     setIsStreaming(true);
-    setCurrentThought("EXECUTING HITL DATA CLEANING PIPELINE...");
+    setCurrentThought("Preparing and analyzing dataset...");
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -434,7 +440,7 @@ export const ChatInterface: React.FC = () => {
           setIsStreaming(false);
           setCurrentThought(null);
           abortControllerRef.current = null;
-          setActiveError(err);
+          setActiveError(toFriendlyError(err));
         },
       },
       controller.signal
@@ -444,7 +450,7 @@ export const ChatInterface: React.FC = () => {
   const handleRejectPipeline = async (token: string, messageId: string) => {
     setActiveError(null);
     setIsStreaming(true);
-    setCurrentThought("CANCELLING PIPELINE EXECUTION...");
+    setCurrentThought("Cancelling data preparation...");
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -475,7 +481,7 @@ export const ChatInterface: React.FC = () => {
           setMessages((prev) =>
             prev.map((m) => (m.id === messageId ? { ...m, approvalRequest: null } : m))
           );
-          setActiveError(err);
+          setActiveError(toFriendlyError(err));
         },
       },
       controller.signal
@@ -507,84 +513,55 @@ export const ChatInterface: React.FC = () => {
         </div>
       )}
 
-      {/* Brutalist Top Header */}
-      <header className="flex flex-col md:flex-row md:items-center justify-between pb-4 border-b-4 border-black gap-4">
-        <div className="flex items-center gap-3">
+      {/* Clean End-User Header */}
+      <header className="flex flex-wrap items-center justify-between pb-4 border-b-4 border-black gap-3">
+        <div className="flex items-center gap-2.5">
           <button
             onClick={() => setSidebarOpen((prev) => !prev)}
             className="p-2.5 bg-white text-black border-4 border-black shadow-[4px_4px_0_#000000] hover:bg-[#FFFF00] flex items-center gap-1.5 font-mono text-xs font-black uppercase cursor-pointer"
-            aria-label="Toggle research threads sidebar"
-            title="Open Research Threads"
+            aria-label="Open history"
+            title="Saved Threads"
           >
-            <History className="w-5 h-5" aria-hidden="true" />
-            <span className="hidden sm:inline">THREADS</span>
+            <History className="w-4 h-4" aria-hidden="true" />
+            <span className="hidden sm:inline">HISTORY</span>
           </button>
 
           <button
             onClick={() => setIsUploadModalOpen(true)}
             className="p-2.5 bg-[#00FF00] text-black border-4 border-black shadow-[4px_4px_0_#000000] hover:bg-black hover:text-[#00FF00] flex items-center gap-1.5 font-mono text-xs font-black uppercase cursor-pointer"
-            aria-label="Upload custom CSV dataset"
-            title="Upload Custom CSV Dataset (Ctrl+U)"
+            aria-label="Upload dataset"
+            title="Upload Dataset"
           >
-            <UploadCloud className="w-5 h-5" aria-hidden="true" />
-            <span className="hidden sm:inline">UPLOAD CSV</span>
-            <span className="hidden lg:inline text-[9px] bg-black text-[#00FF00] px-1 font-mono">^U</span>
+            <UploadCloud className="w-4 h-4" aria-hidden="true" />
+            <span>UPLOAD DATA</span>
           </button>
 
-          <Link
-            href="/cloudflare"
-            className="p-2.5 bg-white text-black border-4 border-black shadow-[4px_4px_0_#000000] hover:bg-[#FF8000] hover:text-black flex items-center gap-1.5 font-mono text-xs font-black uppercase cursor-pointer"
-            aria-label="Cloudflare Pages & Edge Caching"
-            title="Cloudflare Pages & Edge Caching Dashboard"
-          >
-            <Cloud className="w-5 h-5" aria-hidden="true" />
-            <span className="hidden xl:inline">EDGE CACHE</span>
-          </Link>
-
-          <Link
-            href="/settings"
-            className="p-2.5 bg-white text-black border-4 border-black shadow-[4px_4px_0_#000000] hover:bg-[#00FFFF] hover:text-black flex items-center gap-1.5 font-mono text-xs font-black uppercase cursor-pointer"
-            aria-label="Account BYOK Keys & Dataset Artifacts"
-            title="BYOK Keys & Processed Artifacts"
-          >
-            <KeyRound className="w-5 h-5" aria-hidden="true" />
-            <span className="hidden xl:inline">SETTINGS</span>
-          </Link>
-
-          <div className="p-2.5 bg-[#FFFF00] text-black border-4 border-black shadow-[4px_4px_0_#000000]">
-            <Brain className="w-7 h-7" aria-hidden="true" />
-          </div>
-          <div>
-            <h1 className="text-xl md:text-2xl font-black uppercase tracking-tight text-black flex items-center gap-2">
-              AMRA
-              <span className="font-mono text-xs bg-[#FF00FF] text-black border-2 border-black px-2 py-0.5 shadow-[2px_2px_0_#000000] font-black">
-                RESEARCH AGENT
-              </span>
-            </h1>
+          <div className="flex items-center gap-2.5 ml-1">
+            <div className="p-2 bg-[#FFFF00] text-black border-4 border-black shadow-[4px_4px_0_#000000]">
+              <Brain className="w-6 h-6" aria-hidden="true" />
+            </div>
+            <div>
+              <h1 className="text-lg md:text-xl font-black uppercase tracking-tight text-black">
+                AMRA
+              </h1>
+              <p className="text-[11px] font-bold text-slate-600 hidden sm:block">
+                Research &amp; Data Assistant
+              </p>
+            </div>
           </div>
         </div>
 
-        {/* Model Switcher & User Profile */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1.5 border-4 border-black bg-white p-1.5 shadow-[4px_4px_0_#000000]">
-            <span className="mono text-xs font-black uppercase text-black px-1">
-              ENGINE:
-            </span>
-            {(["gemini", "groq", "ollama"] as const).map((m) => (
-              <button
-                key={m}
-                onClick={() => setProvider(m)}
-                aria-label={`Select ${m} model provider`}
-                className={`px-2.5 py-1 font-black text-xs uppercase border-2 border-black cursor-pointer ${
-                  provider === m
-                    ? "bg-[#0000FF] text-white shadow-[2px_2px_0_#000000]"
-                    : "bg-white text-black hover:bg-[#FFFF00]"
-                }`}
-              >
-                {m === "gemini" ? "GEMINI 3.8" : m === "groq" ? "GROQ 120B" : "OLLAMA"}
-              </button>
-            ))}
-          </div>
+        {/* Account & Settings Actions */}
+        <div className="flex items-center gap-2.5">
+          <Link
+            href="/settings"
+            className="p-2.5 bg-white text-black border-4 border-black shadow-[4px_4px_0_#000000] hover:bg-[#00FFFF] text-black flex items-center gap-1.5 font-mono text-xs font-black uppercase cursor-pointer"
+            aria-label="Workspace settings and saved data"
+            title="Settings & Saved Datasets"
+          >
+            <Settings className="w-4 h-4" aria-hidden="true" />
+            <span className="hidden sm:inline">SETTINGS</span>
+          </Link>
 
           {/* User Profile Pill or Sign In Button */}
           {currentUser && currentUser.id !== "usr_default_dev" ? (
@@ -601,14 +578,9 @@ export const ChatInterface: React.FC = () => {
                     {currentUser.full_name?.charAt(0) || "U"}
                   </div>
                 )}
-                <div className="flex flex-col text-left">
-                  <span className="font-mono text-[11px] font-black uppercase text-black max-w-[120px] truncate leading-tight">
-                    {currentUser.full_name}
-                  </span>
-                  <span className="font-mono text-[9px] font-bold text-slate-600 uppercase leading-none">
-                    {currentUser.provider}
-                  </span>
-                </div>
+                <span className="font-mono text-[11px] font-black uppercase text-black max-w-[120px] truncate">
+                  {currentUser.full_name}
+                </span>
               </div>
               <button
                 onClick={handleSignOut}
@@ -622,7 +594,7 @@ export const ChatInterface: React.FC = () => {
           ) : (
             <Link
               href="/login"
-              className="px-3 py-2 bg-[#00FF00] text-black border-4 border-black shadow-[4px_4px_0_#000000] hover:bg-black hover:text-[#00FF00] font-mono text-xs font-black uppercase flex items-center gap-1.5 cursor-pointer transition-transform active:translate-x-1 active:translate-y-1"
+              className="px-3.5 py-2.5 bg-[#00FF00] text-black border-4 border-black shadow-[4px_4px_0_#000000] hover:bg-black hover:text-[#00FF00] font-mono text-xs font-black uppercase flex items-center gap-1.5 cursor-pointer"
             >
               <LogIn className="w-4 h-4" />
               <span>SIGN IN</span>
@@ -630,14 +602,6 @@ export const ChatInterface: React.FC = () => {
           )}
         </div>
       </header>
-
-      {/* Live Connection & Provider Telemetry Strip */}
-      <div className="py-2 border-b-2 border-black/15 flex flex-wrap items-center justify-between gap-2">
-        <HealthBadge activeProvider={provider} />
-        <div className="font-mono text-[10px] font-bold uppercase text-slate-600 hidden sm:block">
-          TIP: CTRL+K TO FOCUS PROMPT • CTRL+U TO UPLOAD DATASET
-        </div>
-      </div>
 
       {/* Dismissible Error Alert Banner */}
       {activeError && (
@@ -705,26 +669,10 @@ export const ChatInterface: React.FC = () => {
             ) : (
               /* Assistant Message */
               <div className="w-full max-w-5xl bg-white border-4 border-black p-5 md:p-6 shadow-[8px_8px_0_#000000] text-black">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div className="mb-3">
                   <span className="mono text-[10px] uppercase tracking-widest text-black bg-[#FFFF00] border-2 border-black px-2 py-0.5 inline-block font-black shadow-[2px_2px_0_#000000]">
                     AMRA
                   </span>
-
-                  {msg.thoughts && msg.thoughts.length > 0 && (
-                    <details className="text-[11px] font-mono">
-                      <summary className="cursor-pointer bg-slate-100 hover:bg-[#00FFFF] border-2 border-black px-2.5 py-0.5 font-black uppercase inline-flex items-center gap-1 select-none">
-                        <span>AGENT TRACE ({msg.thoughts.length} STEPS)</span>
-                        <ChevronDown className="w-3 h-3" />
-                      </summary>
-                      <div className="mt-2 p-2.5 bg-slate-50 border-2 border-black space-y-1 text-slate-800 max-w-xl">
-                        {msg.thoughts.map((t, idx) => (
-                          <div key={idx} className="text-[11px]">
-                            <span className="font-black text-black">{idx + 1}.</span> {t}
-                          </div>
-                        ))}
-                      </div>
-                    </details>
-                  )}
                 </div>
 
                 {/* Rendered Markdown Content */}
@@ -811,26 +759,13 @@ export const ChatInterface: React.FC = () => {
                   <DataPreviewTable data={msg.pipelineResult} />
                 )}
 
-                {/* Research Dossier Export Bar (Markdown & BibTeX & Notebook) */}
+                {/* Research Dossier Export Bar */}
                 <DossierExport
                   sessionId={sessionId}
                   papers={msg.papers}
                   datasets={msg.datasets}
                   pipelineResult={msg.pipelineResult}
                 />
-
-                {/* Telemetry Audit */}
-                {msg.costAudit && (
-                  <div className="flex flex-wrap items-center gap-2 mt-3 pt-2.5 border-t-2 border-black text-xs font-mono font-bold text-slate-700">
-                    <span className="bg-[#00FF00] text-black px-2 py-0.5 border border-black font-black flex items-center gap-1 shadow-[1px_1px_0_#000000]">
-                      <DollarSign className="w-3 h-3" aria-hidden="true" />
-                      $0.00
-                    </span>
-                    <span>{msg.costAudit.provider} / {msg.costAudit.model}</span>
-                    <span>•</span>
-                    <span>{msg.costAudit.prompt_tokens + msg.costAudit.completion_tokens} tokens</span>
-                  </div>
-                )}
               </div>
             )}
           </div>
@@ -907,8 +842,8 @@ export const ChatInterface: React.FC = () => {
           onChange={(e) => setInput(e.target.value)}
           placeholder={
             isStreaming
-              ? "Reasoning in progress... click Stop to abort"
-              : "Enter research topic or cleaning prompt... (Ctrl+K)"
+              ? "Working on your request... click Stop to cancel"
+              : "Ask a research question or upload a dataset..."
           }
           disabled={isStreaming}
           aria-label="Research hypothesis prompt"

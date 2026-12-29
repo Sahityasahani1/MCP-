@@ -54,7 +54,7 @@ async def request_tracing_middleware(request: Request, call_next):
 # Enable CORS strictly for configured frontend origins & local network dev
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.ALLOWED_ORIGINS,
+    allow_origins=settings.get_cors_origins(),
     allow_origin_regex=r"https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|.*\.pages\.dev)(:\d+)?",
     allow_credentials=True,
     allow_methods=["*"],

@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "AMRA // AUTONOMOUS ML RESEARCH AGENT [MCP v2.0]",
-  description: "Brutalist Model Context Protocol (MCP) AI Workspace for Literature Discovery & Tabular Cleaning",
+  title: "AMRA — AI Research & Data Workspace",
+  description: "AI research workspace for finding peer-reviewed papers, sourcing datasets, and preparing ML-ready data.",
 };
 
 export default function RootLayout({

@@ -53,7 +53,7 @@ ${doiLine}  url       = {${paper.pdf_url}}
         <div className="flex items-center gap-2 flex-wrap">
           <div className="bg-white text-black border-2 border-black font-mono font-black text-xs px-2.5 py-0.5 inline-flex items-center gap-1.5 shadow-[2px_2px_0_#000000]">
             <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{sourceName}: {paper.id}</span>
+            <span>{isArxiv ? "arXiv" : "OpenAlex"}</span>
           </div>
 
           {paper.citation_count !== undefined && paper.citation_count !== null && (
