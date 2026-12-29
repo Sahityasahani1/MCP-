@@ -1,15 +1,19 @@
 """Hugging Face Datasets Hub Discovery Tool [P1.1 / P2.3].
 
-Searches open-source machine learning datasets via Hugging Face Hub REST API.
-Never silently fabricates synthetic CSVs or catalog results in normal mode;
-synthetic fallback runs only when DEMO_MODE=true (or explicit allow_demo_fallback=True).
+Searches open-source machine learning datasets via Hugging Face Hub REST API
+with modality/format/task filtering, sort by downloads, variant queries,
+rich metadata (license, tags, last_modified, gated, quality_proxy), HF_TOKEN support,
+retry/backoff on transient HTTP errors, and namespace-isolated TTL caching.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import random
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -30,7 +34,10 @@ HF_BENCHMARK_CATALOG = [
         "url": "https://huggingface.co/datasets/vitaliy-sharandin/synthetic-fraud-detection",
         "download_count": 8500,
         "likes": 45,
-        "tags": ["fraud", "synthetic", "finance", "tabular"],
+        "tags": ["modality:tabular", "format:parquet", "license:mit", "fraud"],
+        "formats": ["PARQUET"],
+        "task_types": ["tabular-classification"],
+        "license": "mit",
         "source": "Hugging Face",
         "is_mock_demo": True,
         "is_fallback": True,
@@ -43,7 +50,10 @@ HF_BENCHMARK_CATALOG = [
         "url": "https://huggingface.co/datasets/scikit-learn/adult-census-income",
         "download_count": 92000,
         "likes": 120,
-        "tags": ["classification", "census", "tabular", "benchmark"],
+        "tags": ["modality:tabular", "format:parquet", "license:cc0-1.0", "classification"],
+        "formats": ["PARQUET"],
+        "task_types": ["tabular-classification"],
+        "license": "cc0-1.0",
         "source": "Hugging Face",
         "is_mock_demo": True,
         "is_fallback": True,
@@ -56,7 +66,10 @@ HF_BENCHMARK_CATALOG = [
         "url": "https://huggingface.co/datasets/mstz/heart-failure",
         "download_count": 18500,
         "likes": 38,
-        "tags": ["healthcare", "tabular", "clinical", "classification"],
+        "tags": ["modality:tabular", "format:csv", "license:cc-by-4.0", "healthcare"],
+        "formats": ["CSV"],
+        "task_types": ["tabular-classification"],
+        "license": "cc-by-4.0",
         "source": "Hugging Face",
         "is_mock_demo": True,
         "is_fallback": True,
@@ -64,18 +77,26 @@ HF_BENCHMARK_CATALOG = [
 ]
 
 
+def _hf_headers() -> Dict[str, str]:
+    headers = {
+        "User-Agent": "AMRA-Research-Agent/3.0",
+        "Accept": "application/json",
+    }
+    tok = (os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN") or "").strip()
+    if tok and tok not in ("your_hf_token", "none", "null"):
+        headers["Authorization"] = f"Bearer {tok}"
+    return headers
+
+
 def _format_title(dataset_id: str) -> str:
-    """Converts a repository slug into a clean title."""
     name_part = dataset_id.split("/")[-1] if "/" in dataset_id else dataset_id
-    cleaned = name_part.replace("-", " ").replace("_", " ")
-    return cleaned.title()
+    return name_part.replace("-", " ").replace("_", " ").title()
 
 
 def _estimate_size_mb(tags: List[str]) -> float:
-    """Estimates dataset size in MB from Hugging Face size_categories tag."""
     for tag in tags:
         if tag.startswith("size_categories:"):
-            cat = tag.split(":")[-1]
+            cat = tag.split(":", 1)[-1]
             if "n<1K" in cat:
                 return 0.2
             if "1K<n<10K" in cat:
@@ -91,31 +112,73 @@ def _estimate_size_mb(tags: List[str]) -> float:
     return 15.0
 
 
-def _compute_usability_score(downloads: int, likes: int) -> float:
-    """Calculates normalized usability score (0.70 to 0.98) based on community adoption."""
-    raw = 0.75 + min(0.15, (downloads / 5000.0) * 0.1) + min(0.08, (likes / 100.0) * 0.08)
-    return round(min(0.98, max(0.70, raw)), 2)
-
-
-def _extract_formats_and_meta(tags: List[str], item: Dict[str, Any]) -> Dict[str, Any]:
+def _compute_quality_metrics(downloads: int, likes: int, tags: List[str], gated: bool) -> Dict[str, Any]:
     formats = sorted({t.split(":", 1)[1].upper() for t in tags if t.startswith("format:")})
     task_types = [t.split(":", 1)[1] for t in tags if t.startswith("task_categories:")]
     licenses = [t.split(":", 1)[1] for t in tags if t.startswith("license:")]
+    modalities = [t.split(":", 1)[1] for t in tags if t.startswith("modality:")]
+
+    score = 0.50
+    if licenses:
+        score += 0.12
+    if any(f in ("PARQUET", "CSV", "JSON", "JSONL") for f in formats):
+        score += 0.15
+    if any("tabular" in m or "tabular" in t for m in modalities for t in ([""] + task_types)) or "modality:tabular" in tags:
+        score += 0.08
+    if downloads > 0:
+        score += min(0.10, (downloads / 10000.0) * 0.10)
+    if likes > 0:
+        score += min(0.05, (likes / 100.0) * 0.05)
+    if gated:
+        score -= 0.12
+
+    quality_proxy = round(min(0.99, max(0.25, score)), 2)
     return {
         "formats": formats,
         "task_types": task_types,
         "license": licenses[0] if licenses else "",
+        "modalities": modalities,
+        "quality_proxy": quality_proxy,
+        "usability_score": quality_proxy,
+    }
+
+
+def _parse_hf_item(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    dataset_id = str(item.get("id") or "").strip()
+    if not dataset_id:
+        return None
+    downloads = int(item.get("downloads", 0) or 0)
+    likes = int(item.get("likes", 0) or 0)
+    gated = bool(item.get("gated", False))
+    tags = [str(t) for t in (item.get("tags") or [])]
+    meta = _compute_quality_metrics(downloads, likes, tags, gated)
+    return {
+        "dataset_id": dataset_id,
+        "title": _format_title(dataset_id),
+        "size_mb": _estimate_size_mb(tags),
+        "url": f"https://huggingface.co/datasets/{dataset_id}",
+        "download_count": downloads,
+        "likes": likes,
+        "tags": tags[:12],
         "last_modified": str(item.get("lastModified") or ""),
-        "gated": bool(item.get("gated", False)),
+        "gated": gated,
+        "source": "Hugging Face",
+        "is_mock_demo": False,
+        "is_fallback": False,
+        **meta,
     }
 
 
 def find_huggingface_datasets_envelope(
     query: str,
-    max_results: int = 5,
+    max_results: int = 20,
     use_cache: bool = True,
+    modality: Optional[str] = None,
+    file_format: Optional[str] = None,
+    task_category: Optional[str] = None,
+    query_variants: Optional[List[str]] = None,
 ) -> SearchEnvelope:
-    """Discovers public datasets on Hugging Face Hub without silent catalog fallback."""
+    """Discovers public datasets on Hugging Face Hub with filters, retries, and SearchEnvelope status."""
     cfg = get_discovery_config()
     if not cfg.ENABLE_HUGGINGFACE_CONNECTOR:
         return SearchEnvelope(
@@ -125,15 +188,28 @@ def find_huggingface_datasets_envelope(
         )
 
     clean_query = normalize_query_text(query)
-    if not clean_query:
+    if not clean_query and not query_variants:
         return SearchEnvelope(
             items=[],
             sources=[SearchSourceStatus(source="Hugging Face", status="zero_results", message="Empty search query.")],
             query=query,
         )
 
-    max_results = max(1, min(max_results, 20))
-    cache_params = {"query": clean_query, "max_results": max_results}
+    limit = max(1, min(max_results, 20))
+    filters: List[str] = []
+    if modality:
+        filters.append(f"modality:{modality}")
+    if file_format:
+        filters.append(f"format:{file_format.lower()}")
+    if task_category:
+        filters.append(f"task_categories:{task_category}")
+
+    cache_params = {
+        "query": clean_query,
+        "max_results": limit,
+        "filters": filters,
+        "variants": [normalize_query_text(v) for v in (query_variants or []) if v.strip()],
+    }
     t0 = time.perf_counter()
 
     if use_cache:
@@ -170,56 +246,71 @@ def find_huggingface_datasets_envelope(
             )
 
     def _fetch_hf_api(search_term: str) -> List[Dict[str, Any]]:
-        params = {
-            "search": search_term,
-            "limit": max_results,
-            "full": "true",
-        }
-        url = f"https://huggingface.co/api/datasets?{urllib.parse.urlencode(params)}"
-        headers = {
-            "User-Agent": "AMRA-Research-Agent/3.0",
-            "Accept": "application/json",
-        }
-        req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=cfg.SEARCH_TIMEOUT_SECONDS) as response:
-            items = json.loads(response.read().decode("utf-8"))
-            parsed = []
-            for item in items:
-                dataset_id = item.get("id", "")
-                if not dataset_id:
-                    continue
-                downloads = int(item.get("downloads", 0) or 0)
-                likes = int(item.get("likes", 0) or 0)
-                tags = [str(t) for t in (item.get("tags") or [])]
-                extra = _extract_formats_and_meta(tags, item)
-                parsed.append({
-                    "dataset_id": dataset_id,
-                    "title": _format_title(dataset_id),
-                    "size_mb": _estimate_size_mb(tags),
-                    "usability_score": _compute_usability_score(downloads, likes),
-                    "url": f"https://huggingface.co/datasets/{dataset_id}",
-                    "download_count": downloads,
-                    "likes": likes,
-                    "tags": tags[:10],
-                    "source": "Hugging Face",
-                    "is_mock_demo": False,
-                    "is_fallback": False,
-                    **extra,
-                })
-            return parsed
+        query_pairs: List[tuple[str, Any]] = [
+            ("search", search_term),
+            ("sort", "downloads"),
+            ("direction", "-1"),
+            ("limit", limit),
+            ("full", "true"),
+        ]
+        for flt in filters:
+            query_pairs.append(("filter", flt))
+        url = f"https://huggingface.co/api/datasets?{urllib.parse.urlencode(query_pairs)}"
+
+        last_exc: Optional[Exception] = None
+        for attempt in range(cfg.SEARCH_RETRY_ATTEMPTS):
+            try:
+                req = urllib.request.Request(url, headers=_hf_headers())
+                with urllib.request.urlopen(req, timeout=cfg.SEARCH_TIMEOUT_SECONDS) as response:
+                    raw_items = json.loads(response.read().decode("utf-8"))
+                parsed = []
+                for item in raw_items or []:
+                    ds = _parse_hf_item(item)
+                    if ds:
+                        parsed.append(ds)
+                return parsed
+            except urllib.error.HTTPError as http_err:
+                last_exc = http_err
+                if http_err.code not in (429, 500, 502, 503, 504) or attempt >= cfg.SEARCH_RETRY_ATTEMPTS - 1:
+                    raise
+            except Exception as exc:
+                last_exc = exc
+                if attempt >= cfg.SEARCH_RETRY_ATTEMPTS - 1:
+                    raise
+            time.sleep(min(4.0, (0.3 * (2 ** attempt)) + random.uniform(0.0, 0.2)))
+        if last_exc:
+            raise last_exc
+        return []
+
+    search_candidates = [clean_query] if clean_query else []
+    for var in (query_variants or []):
+        nv = normalize_query_text(var)
+        if nv and nv not in search_candidates:
+            search_candidates.append(nv)
 
     try:
-        results = _fetch_hf_api(clean_query)
-        # If multi-word expanded query is too restrictive on HF substring match, retry focused domain pair
-        if not results:
-            terms = [w for w in clean_query.split() if len(w) > 3]
-            if len(terms) >= 2:
-                results = _fetch_hf_api(" ".join(terms[-2:]))
-            if not results:
-                for term in terms[:2]:
-                    results = _fetch_hf_api(term)
-                    if results:
-                        break
+        merged: List[Dict[str, Any]] = []
+        seen_ids = set()
+        for idx, cand in enumerate(search_candidates[:3]):
+            batch = _fetch_hf_api(cand)
+            if not batch and idx == 0:
+                terms = [w for w in cand.split() if len(w) > 3]
+                if len(terms) >= 2:
+                    batch = _fetch_hf_api(" ".join(terms[-2:]))
+                if not batch:
+                    for term in terms[:2]:
+                        batch = _fetch_hf_api(term)
+                        if batch:
+                            break
+            for item in batch:
+                did = item["dataset_id"].lower()
+                if did not in seen_ids:
+                    seen_ids.add(did)
+                    merged.append(item)
+            if len(merged) >= limit:
+                break
+
+        results = merged[:limit]
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         if not results:
             if use_cache:
@@ -255,7 +346,7 @@ def find_huggingface_datasets_envelope(
                 for cat in HF_BENCHMARK_CATALOG
                 if any(t in cat["dataset_id"].lower() or any(t in tag for tag in cat["tags"]) for t in q_tokens)
             ]
-            demo_items = matched[:max_results]
+            demo_items = matched[:limit]
             if use_cache and demo_items:
                 global_cache.set_for_status("hf_dataset_search", cache_params, demo_items, source_status="degraded")
             return SearchEnvelope(
@@ -327,7 +418,7 @@ def download_huggingface_dataset(
     last_error: Optional[Exception] = None
     try:
         api_url = f"https://huggingface.co/api/datasets/{urllib.parse.quote(dataset_id)}/parquet"
-        req = urllib.request.Request(api_url, headers={"User-Agent": "AMRA-Research-Agent/3.0", "Accept": "application/json"})
+        req = urllib.request.Request(api_url, headers=_hf_headers())
         with urllib.request.urlopen(req, timeout=cfg.SEARCH_TIMEOUT_SECONDS) as resp:
             parquet_index = json.loads(resp.read().decode("utf-8"))
 
@@ -346,7 +437,7 @@ def download_huggingface_dataset(
             dest_file = output_path / "hf_data.parquet"
             max_bytes = max_size_mb * 1024 * 1024
             downloaded = 0
-            dl_req = urllib.request.Request(candidate_url, headers={"User-Agent": "AMRA-Research-Agent/3.0"})
+            dl_req = urllib.request.Request(candidate_url, headers=_hf_headers())
             with urllib.request.urlopen(dl_req, timeout=25) as dl_resp, open(dest_file, "wb") as out_f:
                 while chunk := dl_resp.read(1024 * 1024):
                     downloaded += len(chunk)
