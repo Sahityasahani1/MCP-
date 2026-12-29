@@ -13,8 +13,15 @@ interface DatasetProps {
     download_count?: number;
     likes?: number;
     source?: string;
+    provenance?: string[];
     is_mock_demo?: boolean;
+    is_fallback?: boolean;
     tags?: string[];
+    formats?: string[];
+    target_candidates?: string[];
+    schema?: Array<{ name?: string; dtype?: string }>;
+    relevance_score?: number;
+    ranking_reasons?: string[];
   };
   onClean?: (datasetId: string) => void;
 }
@@ -37,12 +44,18 @@ export const DatasetCard: React.FC<DatasetProps> = ({ dataset, onClean }) => {
         <div className="flex items-center gap-2 flex-wrap">
           <div className={`${isHF ? "bg-[#FFFF00] text-black" : "bg-black text-white"} font-mono font-black text-xs px-2.5 py-0.5 inline-flex items-center gap-1.5 border-2 border-black shadow-[2px_2px_0_#000000]`}>
             <Database className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{sourceName}</span>
+            <span>{dataset.provenance && dataset.provenance.length > 1 ? dataset.provenance.join(" + ").toUpperCase() : sourceName}</span>
           </div>
 
-          {dataset.is_mock_demo && (
-            <span className="bg-white text-black border-2 border-black font-mono font-black text-[10px] px-2 py-0.5 uppercase shadow-[2px_2px_0_#000000]">
-              CURATED SAMPLE
+          {typeof dataset.relevance_score === "number" && (
+            <span className="bg-black text-[#00FF00] border-2 border-black font-mono font-black text-[10px] px-2 py-0.5 uppercase shadow-[2px_2px_0_#000000]">
+              MATCH {Math.round(dataset.relevance_score * 100)}%
+            </span>
+          )}
+
+          {(dataset.is_mock_demo || dataset.is_fallback) && (
+            <span className="bg-[#FF9900] text-black border-2 border-black font-mono font-black text-[10px] px-2 py-0.5 uppercase shadow-[2px_2px_0_#000000]">
+              DEMO / CURATED SAMPLE
             </span>
           )}
 
@@ -83,6 +96,44 @@ export const DatasetCard: React.FC<DatasetProps> = ({ dataset, onClean }) => {
                 >
                   <Tag className="w-2.5 h-2.5 text-black" aria-hidden="true" />
                   <span>{t}</span>
+                </span>
+              ))}
+              {dataset.formats && dataset.formats.slice(0, 3).map((fmt, idx) => (
+                <span
+                  key={`fmt-${idx}`}
+                  className="bg-[#00FFFF] text-black text-[10px] font-mono font-black px-1.5 py-0.5 border border-black uppercase"
+                >
+                  {fmt}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {(dataset.target_candidates?.length || dataset.schema?.length) ? (
+            <div className="mt-2.5 bg-slate-50 border border-black p-2 text-[10px] font-mono text-black">
+              {dataset.target_candidates && dataset.target_candidates.length > 0 && (
+                <div>
+                  <span className="font-black uppercase">LIKELY TARGET:</span>{" "}
+                  <span>{dataset.target_candidates.slice(0, 3).join(", ")}</span>
+                </div>
+              )}
+              {dataset.schema && dataset.schema.length > 0 && (
+                <div className="mt-0.5 truncate">
+                  <span className="font-black uppercase">SCHEMA:</span>{" "}
+                  <span>{dataset.schema.slice(0, 5).map((c) => c.name || "").filter(Boolean).join(", ")}</span>
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {dataset.ranking_reasons && dataset.ranking_reasons.length > 0 && (
+            <div className="flex flex-wrap gap-1 mt-2">
+              {dataset.ranking_reasons.slice(0, 3).map((reason, idx) => (
+                <span
+                  key={`rr-${idx}`}
+                  className="bg-white text-black text-[10px] font-mono font-bold px-1.5 py-0.5 border border-black/50"
+                >
+                  {reason}
                 </span>
               ))}
             </div>

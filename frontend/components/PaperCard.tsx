@@ -12,8 +12,13 @@ interface PaperProps {
     summary: string;
     pdf_url: string;
     source?: string;
+    provenance?: string[];
     citation_count?: number | null;
     doi?: string;
+    relevance_score?: number;
+    ranking_reasons?: string[];
+    is_fallback?: boolean;
+    has_oa_pdf?: boolean;
   };
   onAnalyzePdf?: (paper: any) => void;
 }
@@ -53,8 +58,20 @@ ${doiLine}  url       = {${paper.pdf_url}}
         <div className="flex items-center gap-2 flex-wrap">
           <div className="bg-white text-black border-2 border-black font-mono font-black text-xs px-2.5 py-0.5 inline-flex items-center gap-1.5 shadow-[2px_2px_0_#000000]">
             <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{isArxiv ? "arXiv" : "OpenAlex"}</span>
+            <span>{paper.provenance && paper.provenance.length > 1 ? paper.provenance.join(" + ") : (isArxiv ? "arXiv" : (paper.source || "OpenAlex"))}</span>
           </div>
+
+          {typeof paper.relevance_score === "number" && (
+            <div className="bg-black text-[#00FF00] border-2 border-black font-mono font-black text-[10px] px-2 py-0.5 uppercase shadow-[2px_2px_0_#000000]">
+              MATCH {Math.round(paper.relevance_score * 100)}%
+            </div>
+          )}
+
+          {paper.is_fallback && (
+            <div className="bg-[#FF9900] text-black border-2 border-black font-mono font-black text-[10px] px-2 py-0.5 uppercase shadow-[2px_2px_0_#000000]">
+              DEMO FALLBACK
+            </div>
+          )}
 
           {paper.citation_count !== undefined && paper.citation_count !== null && (
             <div className="bg-[#00FF00] text-black border-2 border-black font-mono font-black text-xs px-2.5 py-0.5 inline-flex items-center gap-1.5 shadow-[2px_2px_0_#000000]">
@@ -146,6 +163,19 @@ ${doiLine}  url       = {${paper.pdf_url}}
           <p className="text-xs font-medium text-slate-800 mt-3 leading-relaxed bg-slate-50 p-3 border-2 border-black">
             {paper.summary}
           </p>
+
+          {paper.ranking_reasons && paper.ranking_reasons.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 mt-2.5">
+              {paper.ranking_reasons.slice(0, 4).map((reason, idx) => (
+                <span
+                  key={idx}
+                  className="bg-slate-100 text-black text-[10px] font-mono font-bold px-1.5 py-0.5 border border-black"
+                >
+                  {reason}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         {onAnalyzePdf && isSafeUrl(paper.pdf_url) && (

@@ -25,6 +25,9 @@ class ToolResultEvent(StreamEvent):
     type: Literal["tool_result"] = "tool_result"
     tool: str
     result: Any
+    source_statuses: Optional[List[Dict[str, Any]]] = None
+    degraded: Optional[bool] = None
+    warnings: Optional[List[str]] = None
 
 
 class HITLRequiredEvent(StreamEvent):
@@ -54,6 +57,10 @@ class CostAuditEvent(StreamEvent):
 class CompleteEvent(StreamEvent):
     type: Literal["complete"] = "complete"
     session_id: str
+    source_statuses: Optional[List[Dict[str, Any]]] = None
+    degraded: Optional[bool] = None
+    warnings: Optional[List[str]] = None
+    paper_insights: Optional[List[Dict[str, Any]]] = None
 
 
 class ErrorEvent(StreamEvent):

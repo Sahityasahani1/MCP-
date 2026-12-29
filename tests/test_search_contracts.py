@@ -141,3 +141,33 @@ def test_models_serialization_and_bounds():
         cache_hits=1,
     )
     assert telem.cache_hits == 1
+
+
+def test_sse_events_backward_compatible_and_enriched():
+    from backend.app.schemas.events import ToolResultEvent, CompleteEvent
+
+    # Legacy payloads remain valid with defaults None
+    tr_legacy = ToolResultEvent(tool="search_academic_papers", result=[])
+    assert tr_legacy.source_statuses is None
+    assert tr_legacy.degraded is None
+
+    # Enriched SSE payloads validate cleanly [P5.1]
+    tr_rich = ToolResultEvent(
+        tool="find_kaggle_datasets",
+        result=[],
+        source_statuses=[{"source": "Kaggle", "status": "skipped", "result_count": 0}],
+        degraded=True,
+        warnings=["Kaggle search skipped because API credentials are not configured."],
+    )
+    assert tr_rich.degraded is True
+    assert tr_rich.warnings
+
+    comp = CompleteEvent(
+        session_id="sess_1",
+        source_statuses=[{"source": "arXiv", "status": "ok"}],
+        degraded=False,
+        warnings=[],
+        paper_insights=[{"pdf_url": "https://arxiv.org/pdf/2008.08692.pdf", "status": "success"}],
+    )
+    assert comp.paper_insights and comp.source_statuses
+

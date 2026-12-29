@@ -228,6 +228,7 @@ class AgentOrchestrator:
             found_datasets = []
             source_statuses: List[Dict[str, Any]] = []
             source_warnings: List[str] = []
+            disc_degraded: bool = False
 
             is_meta_inquiry = route_info["is_meta"]
             local_dataset_id = route_info["local_dataset_id"]
@@ -255,15 +256,18 @@ class AgentOrchestrator:
                 )
                 source_statuses.extend(disc_out.get("source_statuses", []))
                 source_warnings.extend(disc_out.get("warnings", []))
+                disc_degraded = bool(disc_out.get("degraded", False))
+                p_statuses = [s for s in source_statuses if s.get("source") in ("arXiv", "OpenAlex")]
+                d_statuses = [s for s in source_statuses if s.get("source") not in ("arXiv", "OpenAlex")]
 
                 if is_academic:
                     found_papers = disc_out.get("papers", [])[:5]
-                    yield f"data: {ToolResultEvent(tool='search_academic_papers', result=found_papers).model_dump_json()}\n\n"
+                    yield f"data: {ToolResultEvent(tool='search_academic_papers', result=found_papers, source_statuses=p_statuses, degraded=any(s.get('status') in ('error', 'degraded') for s in p_statuses), warnings=[w for w in source_warnings if 'arXiv' in w or 'OpenAlex' in w]).model_dump_json()}\n\n"
                     await asyncio.sleep(0.05)
 
                 if is_dataset:
                     found_datasets = disc_out.get("datasets", [])[:4]
-                    yield f"data: {ToolResultEvent(tool='find_kaggle_datasets', result=found_datasets).model_dump_json()}\n\n"
+                    yield f"data: {ToolResultEvent(tool='find_kaggle_datasets', result=found_datasets, source_statuses=d_statuses, degraded=any(s.get('status') in ('error', 'degraded') for s in d_statuses), warnings=[w for w in source_warnings if 'arXiv' not in w and 'OpenAlex' not in w]).model_dump_json()}\n\n"
                     await asyncio.sleep(0.05)
 
             # Check for data cleaning / execution intent (HITL Intercept)
@@ -479,6 +483,7 @@ class AgentOrchestrator:
             yield f"data: {CostAuditEvent(provider=llm_result['provider'], model=llm_result['model'], prompt_tokens=llm_result['prompt_tokens'], completion_tokens=llm_result['completion_tokens']).model_dump_json()}\n\n"
 
             # 7. Record Assistant Response in Memory
+            unique_warnings = list(dict.fromkeys(source_warnings))
             session_memory.add_message(
                 session_id=session_id,
                 role="assistant",
@@ -490,6 +495,9 @@ class AgentOrchestrator:
                     "papers": found_papers,
                     "datasets": found_datasets,
                     "paper_insights": paper_insights,
+                    "source_statuses": source_statuses,
+                    "warnings": unique_warnings,
+                    "degraded": disc_degraded,
                     "costAudit": {
                         "provider": llm_result["provider"],
                         "model": llm_result["model"],
@@ -500,7 +508,7 @@ class AgentOrchestrator:
             )
 
             # 8. Complete Event
-            yield f"data: {CompleteEvent(session_id=session_id).model_dump_json()}\n\n"
+            yield f"data: {CompleteEvent(session_id=session_id, source_statuses=source_statuses or None, degraded=disc_degraded, warnings=unique_warnings or None, paper_insights=paper_insights or None).model_dump_json()}\n\n"
 
         except Exception as e:
             yield f"data: {ErrorEvent(error_message=str(e)).model_dump_json()}\n\n"

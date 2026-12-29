@@ -37,6 +37,10 @@ interface Message {
   thoughts?: string[];
   papers?: any[];
   datasets?: any[];
+  paperInsights?: any[];
+  sourceStatuses?: any[];
+  sourceWarnings?: string[];
+  degraded?: boolean;
   approvalRequest?: any;
   pipelineResult?: any;
 }
@@ -244,6 +248,10 @@ export const ChatInterface: React.FC = () => {
             content: m.content,
             papers: m.metadata?.papers || [],
             datasets: m.metadata?.datasets || [],
+            paperInsights: m.metadata?.paper_insights || [],
+            sourceStatuses: m.metadata?.source_statuses || [],
+            sourceWarnings: m.metadata?.warnings || [],
+            degraded: Boolean(m.metadata?.degraded),
             pipelineResult: m.metadata?.pipelineResult || null,
             costAudit: m.metadata?.costAudit || null,
           }));
@@ -312,20 +320,32 @@ export const ChatInterface: React.FC = () => {
             )
           );
         },
-        onToolResult: (tool, result) => {
-          if (tool === "search_academic_papers" || tool === "search_openalex_papers") {
-            setMessages((prev) =>
-              prev.map((m) => (m.id === assistantMsgId ? { ...m, papers: result } : m))
-            );
-          } else if (tool === "find_kaggle_datasets" || tool === "find_huggingface_datasets") {
-            setMessages((prev) =>
-              prev.map((m) => (m.id === assistantMsgId ? { ...m, datasets: result } : m))
-            );
-          } else if (tool === "trigger_data_pipeline") {
-            setMessages((prev) =>
-              prev.map((m) => (m.id === assistantMsgId ? { ...m, pipelineResult: result } : m))
-            );
-          }
+        onToolResult: (tool, result, meta) => {
+          setMessages((prev) =>
+            prev.map((m) => {
+              if (m.id !== assistantMsgId) return m;
+              const nextStatuses = meta?.source_statuses?.length
+                ? [...(m.sourceStatuses || []), ...meta.source_statuses]
+                : m.sourceStatuses;
+              const nextWarnings = meta?.warnings?.length
+                ? Array.from(new Set([...(m.sourceWarnings || []), ...meta.warnings]))
+                : m.sourceWarnings;
+              const nextDegraded = Boolean(m.degraded || meta?.degraded);
+              if (tool === "search_academic_papers" || tool === "search_openalex_papers") {
+                return { ...m, papers: result, sourceStatuses: nextStatuses, sourceWarnings: nextWarnings, degraded: nextDegraded };
+              }
+              if (tool === "find_kaggle_datasets" || tool === "find_huggingface_datasets") {
+                return { ...m, datasets: result, sourceStatuses: nextStatuses, sourceWarnings: nextWarnings, degraded: nextDegraded };
+              }
+              if (tool === "extract_paper_insights") {
+                return { ...m, paperInsights: Array.isArray(result) ? result : [], sourceStatuses: nextStatuses, sourceWarnings: nextWarnings, degraded: nextDegraded };
+              }
+              if (tool === "trigger_data_pipeline") {
+                return { ...m, pipelineResult: result };
+              }
+              return m;
+            })
+          );
         },
         onHITLRequired: (data) => {
           setMessages((prev) =>
@@ -341,10 +361,25 @@ export const ChatInterface: React.FC = () => {
             )
           );
         },
-        onComplete: () => {
+        onComplete: (_sessId, meta) => {
           setIsStreaming(false);
           setCurrentThought(null);
           abortControllerRef.current = null;
+          if (meta) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId
+                  ? {
+                      ...m,
+                      sourceStatuses: meta.source_statuses || m.sourceStatuses,
+                      sourceWarnings: meta.warnings || m.sourceWarnings,
+                      degraded: typeof meta.degraded === "boolean" ? meta.degraded : m.degraded,
+                      paperInsights: meta.paper_insights || m.paperInsights,
+                    }
+                  : m
+              )
+            );
+          }
         },
         onError: (err) => {
           setIsStreaming(false);
@@ -678,6 +713,23 @@ export const ChatInterface: React.FC = () => {
                 {/* Rendered Markdown Content */}
                 {msg.content && <MarkdownRenderer content={msg.content} />}
 
+                {/* Source Degradation & Telemetry Warning Banner */}
+                {(msg.degraded || (msg.sourceWarnings && msg.sourceWarnings.length > 0)) && (
+                  <div className="mt-3 bg-[#FFFF00] border-2 border-black p-3 text-xs font-mono text-black shadow-[3px_3px_0_#000000]">
+                    <div className="font-black uppercase flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>SOURCE STATUS NOTICE</span>
+                    </div>
+                    {msg.sourceWarnings && msg.sourceWarnings.length > 0 && (
+                      <ul className="list-disc ml-5 mt-1 space-y-0.5 text-[11px]">
+                        {msg.sourceWarnings.map((w, idx) => (
+                          <li key={idx}>{w}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
                 {/* arXiv & OpenAlex Papers Cards with Filter/Sort */}
                 {rawPapers.length > 0 && (
                   <div className="mt-5 pt-4 border-t-4 border-black">
@@ -739,6 +791,49 @@ export const ChatInterface: React.FC = () => {
                           dataset={d}
                           onClean={handleCleanDataset}
                         />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Structured PaperInsight Comparison Cards */}
+                {msg.paperInsights && msg.paperInsights.length > 0 && (
+                  <div className="mt-5 pt-4 border-t-4 border-black">
+                    <h3 className="text-xs font-black uppercase text-black bg-[#00FFFF] border-2 border-black px-2.5 py-1 inline-flex items-center gap-1.5 shadow-[2px_2px_0_#000000] mb-3">
+                      <Brain className="w-4 h-4" aria-hidden="true" />
+                      PAPER METHOD &amp; METRICS COMPARISON ({msg.paperInsights.length})
+                    </h3>
+                    <div className="grid-brut">
+                      {msg.paperInsights.map((pi: any, idx: number) => (
+                        <div key={idx} className="bg-slate-50 border-4 border-black p-4 shadow-[4px_4px_0_#000000] text-xs space-y-2">
+                          <div className="flex items-center justify-between gap-2 border-b-2 border-black pb-2">
+                            <span className="font-black uppercase text-black truncate">
+                              {pi.title || pi.paper_id || "Paper Analysis"}
+                            </span>
+                            <span className="bg-black text-[#00FF00] font-mono text-[10px] font-black px-2 py-0.5 uppercase">
+                              {pi.extraction_method || "pypdf"}
+                            </span>
+                          </div>
+                          {pi.problem && <div><span className="font-mono font-black uppercase">Problem:</span> {pi.problem}</div>}
+                          {pi.method && <div><span className="font-mono font-black uppercase">Method:</span> {pi.method}</div>}
+                          {pi.dataset && <div><span className="font-mono font-black uppercase">Dataset:</span> {pi.dataset}</div>}
+                          {pi.metrics && <div><span className="font-mono font-black uppercase">Metrics:</span> {pi.metrics}</div>}
+                          {pi.results && <div><span className="font-mono font-black uppercase">Results:</span> {pi.results}</div>}
+                          {pi.limitations && <div><span className="font-mono font-black uppercase">Limitations:</span> {pi.limitations}</div>}
+                          {pi.excerpts && pi.excerpts.length > 0 && (
+                            <div className="pt-2 border-t border-black/20 space-y-1.5">
+                              <div className="font-mono font-black uppercase text-[10px]">CITED PASSAGES</div>
+                              {pi.excerpts.slice(0, 3).map((ex: any, eIdx: number) => (
+                                <div key={eIdx} className="bg-white border border-black p-2 text-[11px]">
+                                  <span className="bg-[#FFFF00] border border-black font-mono font-black text-[10px] px-1.5 py-0.5 mr-1.5">
+                                    p.{ex.page} · {ex.section}
+                                  </span>
+                                  <span>{ex.text}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       ))}
                     </div>
                   </div>

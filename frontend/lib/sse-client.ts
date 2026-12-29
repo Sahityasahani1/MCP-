@@ -37,11 +37,18 @@ export function getAuthHeaders(): Record<string, string> {
 export interface SSECallbacks {
   onThought?: (content: string) => void;
   onToolStart?: (tool: string, args: Record<string, any>) => void;
-  onToolResult?: (tool: string, result: any) => void;
+  onToolResult?: (
+    tool: string,
+    result: any,
+    meta?: { source_statuses?: any[]; degraded?: boolean; warnings?: string[] }
+  ) => void;
   onHITLRequired?: (data: { dataset_id: string; approval_token: string; cleaning_recipe: any }) => void;
   onTextDelta?: (content: string) => void;
   onCostAudit?: (data: { provider: string; model: string; prompt_tokens: number; completion_tokens: number; cost_usd: number }) => void;
-  onComplete?: (sessionId: string) => void;
+  onComplete?: (
+    sessionId: string,
+    meta?: { source_statuses?: any[]; degraded?: boolean; warnings?: string[]; paper_insights?: any[] }
+  ) => void;
   onError?: (errorMessage: string) => void;
 }
 
@@ -103,7 +110,11 @@ export async function consumeSSEStream(
               callbacks.onToolStart?.(event.tool, event.args);
               break;
             case "tool_result":
-              callbacks.onToolResult?.(event.tool, event.result);
+              callbacks.onToolResult?.(event.tool, event.result, {
+                source_statuses: event.source_statuses,
+                degraded: event.degraded,
+                warnings: event.warnings,
+              });
               break;
             case "hitl_required":
               callbacks.onHITLRequired?.({
@@ -119,7 +130,12 @@ export async function consumeSSEStream(
               callbacks.onCostAudit?.(event);
               break;
             case "complete":
-              callbacks.onComplete?.(event.session_id);
+              callbacks.onComplete?.(event.session_id, {
+                source_statuses: event.source_statuses,
+                degraded: event.degraded,
+                warnings: event.warnings,
+                paper_insights: event.paper_insights,
+              });
               break;
             case "error":
               callbacks.onError?.(event.error_message);
