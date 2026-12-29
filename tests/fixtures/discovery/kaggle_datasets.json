@@ -1,0 +1,46 @@
+[
+  {
+    "ref": "mlg-ulb/creditcardfraud",
+    "title": "Credit Card Fraud Detection",
+    "totalBytes": 69206016,
+    "usabilityRating": 0.85,
+    "downloadCount": 520000,
+    "voteCount": 11200,
+    "licenseName": "Database Contents License (DbCL) v1.0",
+    "tags": ["fraud", "finance", "classification", "imbalanced", "tabular"],
+    "lastUpdated": "2024-09-01"
+  },
+  {
+    "ref": "blastchar/telco-customer-churn",
+    "title": "Telco Customer Churn",
+    "totalBytes": 996147,
+    "usabilityRating": 0.88,
+    "downloadCount": 310000,
+    "voteCount": 6400,
+    "licenseName": "CC0: Public Domain",
+    "tags": ["churn", "telecom", "classification", "tabular"],
+    "lastUpdated": "2024-06-15"
+  },
+  {
+    "ref": "camnugent/california-housing-prices",
+    "title": "California Housing Prices",
+    "totalBytes": 1468006,
+    "usabilityRating": 0.94,
+    "downloadCount": 290000,
+    "voteCount": 4200,
+    "licenseName": "CC0: Public Domain",
+    "tags": ["housing", "regression", "geospatial", "tabular"],
+    "lastUpdated": "2024-04-20"
+  },
+  {
+    "ref": "robikscube/hourly-energy-consumption",
+    "title": "Hourly Energy Consumption (PJM)",
+    "totalBytes": 12058624,
+    "usabilityRating": 0.88,
+    "downloadCount": 140000,
+    "voteCount": 2900,
+    "licenseName": "CC0: Public Domain",
+    "tags": ["time series", "energy", "forecasting", "tabular"],
+    "lastUpdated": "2024-08-10"
+  }
+]

@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
+  <title>ArXiv Query Results Fixture</title>
+  <id>http://arxiv.org/api/fixture</id>
+  <updated>2026-01-15T00:00:00-05:00</updated>
+  <entry>
+    <id>http://arxiv.org/abs/2008.08692v2</id>
+    <updated>2021-01-10T00:00:00Z</updated>
+    <published>2020-08-19T14:21:00Z</published>
+    <title>Enhancing Graph Neural Network-based Fraud Detectors against Camouflaged Fraudsters</title>
+    <summary>Graph Neural Networks (GNNs) detect financial fraud by aggregating relational neighborhood signals. We introduce CARE-GNN with label-aware similarity measures and reinforcement-learned neighbor selection across Yelp and Amazon fraud graphs, outperforming GCN and GraphSAGE on ROC-AUC and Recall.</summary>
+    <author><name>Yingtong Dou</name></author>
+    <author><name>Zhiwei Liu</name></author>
+    <author><name>Philip S. Yu</name></author>
+    <arxiv:primary_category term="cs.LG"/>
+    <category term="cs.LG"/>
+    <category term="cs.SI"/>
+    <link href="http://arxiv.org/abs/2008.08692v2" rel="alternate" type="text/html"/>
+    <link title="pdf" href="http://arxiv.org/pdf/2008.08692v2" rel="related" type="application/pdf"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2005.00625v2</id>
+    <updated>2020-09-01T00:00:00Z</updated>
+    <published>2020-05-01T10:00:00Z</published>
+    <title>Pick and Choose: A GNN-based Imbalanced Learning Approach for Fraud Detection</title>
+    <summary>Transaction fraud datasets suffer from severe class imbalance and homophily inconsistency. We propose PC-GNN using label-balanced sampling and weighted neighborhood aggregation to improve PR-AUC on financial transaction fraud graphs.</summary>
+    <author><name>Zhiwei Liu</name></author>
+    <author><name>Yingtong Dou</name></author>
+    <arxiv:primary_category term="cs.LG"/>
+    <category term="cs.LG"/>
+    <link href="http://arxiv.org/abs/2005.00625v2" rel="alternate" type="text/html"/>
+    <link title="pdf" href="https://arxiv.org/pdf/2005.00625.pdf" rel="related" type="application/pdf"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2207.08815v1</id>
+    <updated>2022-07-18T00:00:00Z</updated>
+    <published>2022-07-18T11:00:00Z</published>
+    <title>Why do tree-based models still outperform deep learning on typical tabular data?</title>
+    <summary>We benchmark Gradient Boosted Decision Trees (XGBoost, LightGBM, CatBoost) against deep tabular neural networks across 45 classification and regression tabular datasets, showing inductive bias advantages on irregular target functions.</summary>
+    <author><name>Leo Grinsztajn</name></author>
+    <author><name>Edouard Oyallon</name></author>
+    <author><name>Gael Varoquaux</name></author>
+    <arxiv:primary_category term="cs.LG"/>
+    <category term="cs.LG"/>
+    <category term="stat.ML"/>
+    <link href="http://arxiv.org/abs/2207.08815v1" rel="alternate" type="text/html"/>
+    <link title="pdf" href="https://arxiv.org/pdf/2207.08815.pdf" rel="related" type="application/pdf"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2010.11929v2</id>
+    <updated>2021-06-03T00:00:00Z</updated>
+    <published>2020-10-22T18:00:00Z</published>
+    <title>An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale</title>
+    <summary>Vision Transformers (ViT) apply pure self-attention directly to sequences of image patches without convolutional layers, achieving strong image classification accuracy on ImageNet, CIFAR, and VTAB benchmarks.</summary>
+    <author><name>Alexey Dosovitskiy</name></author>
+    <author><name>Lucas Beyer</name></author>
+    <arxiv:primary_category term="cs.CV"/>
+    <category term="cs.CV"/>
+    <link href="http://arxiv.org/abs/2010.11929v2" rel="alternate" type="text/html"/>
+    <link title="pdf" href="https://arxiv.org/pdf/2010.11929.pdf" rel="related" type="application/pdf"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2402.01234v1</id>
+    <updated>2024-02-02T00:00:00Z</updated>
+    <published>2024-02-02T09:00:00Z</published>
+    <title>Federated Anomaly Detection for Healthcare Electronic Health Records</title>
+    <summary>Privacy-preserving federated learning enables multi-hospital clinical anomaly detection and heart failure risk prediction on decentralized tabular EHR streams under differential privacy constraints.</summary>
+    <author><name>Amina Patel</name></author>
+    <author><name>David Chen</name></author>
+    <arxiv:primary_category term="cs.LG"/>
+    <category term="cs.LG"/>
+    <category term="q-bio.QM"/>
+    <link href="http://arxiv.org/abs/2402.01234v1" rel="alternate" type="text/html"/>
+    <link title="pdf" href="https://arxiv.org/pdf/2402.01234.pdf" rel="related" type="application/pdf"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2405.09876v1</id>
+    <updated>2024-05-16T00:00:00Z</updated>
+    <published>2024-05-16T08:30:00Z</published>
+    <title>Temporal Fusion Transformers for Multi-Horizon Energy Demand Forecasting</title>
+    <summary>Interpretable attention architectures combine static metadata with time-varying electricity load series for probabilistic multi-horizon time series forecasting across PJM hourly energy benchmarks.</summary>
+    <author><name>Bryan Lim</name></author>
+    <author><name>Sercan Arik</name></author>
+    <arxiv:primary_category term="cs.LG"/>
+    <category term="cs.LG"/>
+    <link href="http://arxiv.org/abs/2405.09876v1" rel="alternate" type="text/html"/>
+    <link title="pdf" href="https://arxiv.org/pdf/2405.09876.pdf" rel="related" type="application/pdf"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2409.11122v1</id>
+    <updated>2024-09-18T00:00:00Z</updated>
+    <published>2024-09-18T12:00:00Z</published>
+    <title>Direct Preference Optimization for Retrieval-Augmented Language Models</title>
+    <summary>Reinforcement-free preference alignment improves grounded reasoning and reduces hallucination in open-domain natural language processing question answering benchmarks.</summary>
+    <author><name>Elena Park</name></author>
+    <author><name>Rajiv Nair</name></author>
+    <arxiv:primary_category term="cs.CL"/>
+    <category term="cs.CL"/>
+    <link href="http://arxiv.org/abs/2409.11122v1" rel="alternate" type="text/html"/>
+    <link title="pdf" href="https://arxiv.org/pdf/2409.11122.pdf" rel="related" type="application/pdf"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2411.05815v1</id>
+    <updated>2024-11-11T00:00:00Z</updated>
+    <published>2024-11-11T10:15:00Z</published>
+    <title>Graph Neural Networks for Financial Fraud Detection: A Comprehensive Benchmark</title>
+    <summary>Evaluates heterogeneous GNN architectures, edge-weighted message passing, and focal loss variants on large-scale transaction fraud networks with strict zero-leakage temporal splits.</summary>
+    <author><name>Dawei Cheng</name></author>
+    <author><name>Yao Zou</name></author>
+    <arxiv:primary_category term="cs.CE"/>
+    <category term="cs.CE"/>
+    <category term="cs.LG"/>
+    <link href="http://arxiv.org/abs/2411.05815v1" rel="alternate" type="text/html"/>
+    <link title="pdf" href="https://arxiv.org/pdf/2411.05815.pdf" rel="related" type="application/pdf"/>
+  </entry>
+</feed>

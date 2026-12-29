@@ -1,0 +1,58 @@
+[
+  {
+    "id": "vitaliy-sharandin/synthetic-fraud-detection",
+    "downloads": 8500,
+    "likes": 45,
+    "lastModified": "2025-04-12T10:00:00.000Z",
+    "gated": false,
+    "tags": ["modality:tabular", "task_categories:tabular-classification", "format:parquet", "license:mit", "size_categories:10K<n<100K", "fraud"]
+  },
+  {
+    "id": "mstz/heart-failure",
+    "downloads": 18500,
+    "likes": 38,
+    "lastModified": "2025-02-01T10:00:00.000Z",
+    "gated": false,
+    "tags": ["modality:tabular", "task_categories:tabular-classification", "format:csv", "license:cc-by-4.0", "size_categories:n<1K", "healthcare"]
+  },
+  {
+    "id": "scikit-learn/adult-census-income",
+    "downloads": 92000,
+    "likes": 120,
+    "lastModified": "2025-05-03T10:00:00.000Z",
+    "gated": false,
+    "tags": ["modality:tabular", "task_categories:tabular-classification", "format:parquet", "license:cc0-1.0", "size_categories:10K<n<100K", "income"]
+  },
+  {
+    "id": "gvlassis/california-housing",
+    "downloads": 24000,
+    "likes": 42,
+    "lastModified": "2025-03-19T10:00:00.000Z",
+    "gated": false,
+    "tags": ["modality:tabular", "task_categories:tabular-regression", "format:parquet", "license:mit", "size_categories:10K<n<100K", "housing"]
+  },
+  {
+    "id": "retail/warehouse-inventory-logistics",
+    "downloads": 95000,
+    "likes": 90,
+    "lastModified": "2025-06-01T10:00:00.000Z",
+    "gated": false,
+    "tags": ["modality:tabular", "task_categories:tabular-regression", "format:csv", "license:mit", "size_categories:10K<n<100K", "warehouse"]
+  },
+  {
+    "id": "nREL/battery-degradation-cycles",
+    "downloads": 6400,
+    "likes": 54,
+    "lastModified": "2025-05-15T10:00:00.000Z",
+    "gated": false,
+    "tags": ["modality:timeseries", "task_categories:time-series-forecasting", "format:parquet", "license:apache-2.0", "size_categories:10K<n<100K", "battery"]
+  },
+  {
+    "id": "rajpurkar/squad",
+    "downloads": 250000,
+    "likes": 310,
+    "lastModified": "2025-01-10T10:00:00.000Z",
+    "gated": false,
+    "tags": ["modality:text", "task_categories:question-answering", "format:parquet", "license:cc-by-sa-4.0", "size_categories:100K<n<1M", "nlp"]
+  }
+]

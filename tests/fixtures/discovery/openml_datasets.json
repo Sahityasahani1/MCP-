@@ -1,0 +1,42 @@
+{
+  "data": {
+    "dataset": [
+      {
+        "did": 1597,
+        "name": "credit-g",
+        "format": "ARFF",
+        "status": "active",
+        "quality": [
+          {"name": "NumberOfInstances", "value": "1000.0"},
+          {"name": "NumberOfFeatures", "value": "21.0"},
+          {"name": "NumberOfClasses", "value": "2.0"},
+          {"name": "NumberOfMissingValues", "value": "0.0"}
+        ]
+      },
+      {
+        "did": 42178,
+        "name": "telco-customer-churn",
+        "format": "ARFF",
+        "status": "active",
+        "quality": [
+          {"name": "NumberOfInstances", "value": "7043.0"},
+          {"name": "NumberOfFeatures", "value": "20.0"},
+          {"name": "NumberOfClasses", "value": "2.0"},
+          {"name": "NumberOfMissingValues", "value": "11.0"}
+        ]
+      },
+      {
+        "did": 44025,
+        "name": "california-housing-regression",
+        "format": "ARFF",
+        "status": "active",
+        "quality": [
+          {"name": "NumberOfInstances", "value": "20640.0"},
+          {"name": "NumberOfFeatures", "value": "9.0"},
+          {"name": "NumberOfClasses", "value": "0.0"},
+          {"name": "NumberOfMissingValues", "value": "0.0"}
+        ]
+      }
+    ]
+  }
+}

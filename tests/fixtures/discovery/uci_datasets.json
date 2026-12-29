@@ -1,0 +1,38 @@
+[
+  {
+    "id": 350,
+    "name": "Default of Credit Card Clients",
+    "slug": "default-of-credit-card-clients",
+    "task": "Classification",
+    "num_instances": 30000,
+    "num_features": 23,
+    "area": "Business",
+    "formats": ["CSV"],
+    "license": "CC BY 4.0",
+    "url": "https://archive.ics.uci.edu/dataset/350/default+of+credit+card+clients"
+  },
+  {
+    "id": 519,
+    "name": "Heart Failure Clinical Records",
+    "slug": "heart-failure-clinical-records",
+    "task": "Classification",
+    "num_instances": 299,
+    "num_features": 13,
+    "area": "Health and Medicine",
+    "formats": ["CSV"],
+    "license": "CC BY 4.0",
+    "url": "https://archive.ics.uci.edu/dataset/519/heart+failure+clinical+records"
+  },
+  {
+    "id": 275,
+    "name": "Bike Sharing Demand Regression",
+    "slug": "bike-sharing",
+    "task": "Regression",
+    "num_instances": 17379,
+    "num_features": 16,
+    "area": "Social Science",
+    "formats": ["CSV"],
+    "license": "CC BY 4.0",
+    "url": "https://archive.ics.uci.edu/dataset/275/bike+sharing+dataset"
+  }
+]

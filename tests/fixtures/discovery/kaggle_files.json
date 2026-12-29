@@ -1,0 +1,14 @@
+{
+  "mlg-ulb/creditcardfraud": [
+    {"name": "creditcard.csv", "totalBytes": 150828752}
+  ],
+  "blastchar/telco-customer-churn": [
+    {"name": "WA_Fn-UseC_-Telco-Customer-Churn.csv", "totalBytes": 977501}
+  ],
+  "camnugent/california-housing-prices": [
+    {"name": "housing.csv", "totalBytes": 1423529}
+  ],
+  "robikscube/hourly-energy-consumption": [
+    {"name": "PJME_hourly.csv", "totalBytes": 3918890}
+  ]
+}

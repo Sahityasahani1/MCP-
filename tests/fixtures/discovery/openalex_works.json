@@ -1,0 +1,142 @@
+{
+  "meta": {"count": 6, "page": 1, "per_page": 25},
+  "results": [
+    {
+      "id": "https://openalex.org/W3118944111",
+      "title": "Enhancing Graph Neural Network-based Fraud Detectors against Camouflaged Fraudsters",
+      "publication_date": "2020-10-19",
+      "publication_year": 2020,
+      "cited_by_count": 728,
+      "relevance_score": 41.2,
+      "doi": "https://doi.org/10.1145/3340531.3411903",
+      "primary_topic": {"id": "https://openalex.org/T10400", "display_name": "Graph Neural Networks and Fraud Detection"},
+      "concepts": [{"display_name": "Graph Neural Networks"}, {"display_name": "Fraud Detection"}, {"display_name": "Anomaly Detection"}],
+      "authorships": [
+        {"author": {"display_name": "Yingtong Dou"}},
+        {"author": {"display_name": "Zhiwei Liu"}},
+        {"author": {"display_name": "Philip S. Yu"}}
+      ],
+      "open_access": {"is_oa": true, "oa_url": "https://arxiv.org/pdf/2008.08692.pdf"},
+      "best_oa_location": {
+        "pdf_url": "https://arxiv.org/pdf/2008.08692.pdf",
+        "landing_page_url": "https://arxiv.org/abs/2008.08692"
+      },
+      "abstract_inverted_index": {
+        "Graph": [0], "Neural": [1], "Networks": [2], "detect": [3], "camouflaged": [4],
+        "financial": [5], "fraud": [6], "using": [7], "label-aware": [8], "neighbor": [9], "selection.": [10]
+      }
+    },
+    {
+      "id": "https://openalex.org/W4404740001",
+      "title": "Graph Neural Networks for Financial Fraud Detection: A Comprehensive Benchmark",
+      "publication_date": "2024-11-15",
+      "publication_year": 2024,
+      "cited_by_count": 94,
+      "relevance_score": 48.5,
+      "doi": "https://doi.org/10.1007/s11704-024-40474-y",
+      "primary_topic": {"id": "https://openalex.org/T10401", "display_name": "Financial Fraud Graph Mining"},
+      "concepts": [{"display_name": "Graph Neural Networks"}, {"display_name": "Credit Card Fraud"}, {"display_name": "Benchmark"}],
+      "authorships": [
+        {"author": {"display_name": "Dawei Cheng"}},
+        {"author": {"display_name": "Yao Zou"}}
+      ],
+      "open_access": {"is_oa": true, "oa_url": "https://arxiv.org/pdf/2411.05815.pdf"},
+      "best_oa_location": {
+        "pdf_url": "https://arxiv.org/pdf/2411.05815.pdf",
+        "landing_page_url": "https://arxiv.org/abs/2411.05815"
+      },
+      "abstract_inverted_index": {
+        "Benchmark": [0], "study": [1], "evaluating": [2], "heterogeneous": [3], "GNN": [4], "and": [5], "focal": [6], "loss": [7], "on": [8], "fraud.": [9]
+      }
+    },
+    {
+      "id": "https://openalex.org/W2963403333",
+      "title": "Semi-Supervised Classification with Graph Convolutional Networks",
+      "publication_date": "2017-02-22",
+      "publication_year": 2017,
+      "cited_by_count": 28400,
+      "relevance_score": 12.1,
+      "doi": "https://doi.org/10.48550/arXiv.1609.02907",
+      "primary_topic": {"id": "https://openalex.org/T10200", "display_name": "Graph Convolutional Networks"},
+      "concepts": [{"display_name": "Graph Convolutional Networks"}, {"display_name": "Deep Learning"}],
+      "authorships": [
+        {"author": {"display_name": "Thomas N. Kipf"}},
+        {"author": {"display_name": "Max Welling"}}
+      ],
+      "open_access": {"is_oa": true, "oa_url": "https://arxiv.org/pdf/1609.02907.pdf"},
+      "best_oa_location": {
+        "pdf_url": "https://arxiv.org/pdf/1609.02907.pdf",
+        "landing_page_url": "https://arxiv.org/abs/1609.02907"
+      },
+      "abstract_inverted_index": {
+        "Spectral": [0], "graph": [1], "convolutions": [2], "for": [3], "citation": [4], "networks.": [5]
+      }
+    },
+    {
+      "id": "https://openalex.org/W3210009991",
+      "title": "Tabular Gradient Boosting vs Deep Neural Networks on Housing Price Regression",
+      "publication_date": "2023-08-12",
+      "publication_year": 2023,
+      "cited_by_count": 46,
+      "relevance_score": 38.7,
+      "doi": "https://doi.org/10.1109/TKDE.2023.00123",
+      "primary_topic": {"id": "https://openalex.org/T10510", "display_name": "Tabular Regression Modeling"},
+      "concepts": [{"display_name": "Tabular Data"}, {"display_name": "Regression"}, {"display_name": "LightGBM"}],
+      "authorships": [
+        {"author": {"display_name": "Hannah Kim"}}
+      ],
+      "open_access": {"is_oa": false, "oa_url": null},
+      "best_oa_location": {
+        "pdf_url": null,
+        "landing_page_url": "https://ieeexplore.ieee.org/document/9991"
+      },
+      "abstract_inverted_index": {
+        "Empirical": [0], "comparison": [1], "of": [2], "LightGBM": [3], "regression": [4], "on": [5], "housing": [6], "price": [7], "benchmarks.": [8]
+      }
+    },
+    {
+      "id": "https://openalex.org/W4390011223",
+      "title": "Customer Churn Prediction with Interpretable Gradient Boosted Trees",
+      "publication_date": "2024-03-20",
+      "publication_year": 2024,
+      "cited_by_count": 31,
+      "relevance_score": 35.4,
+      "doi": "https://doi.org/10.1016/j.eswa.2024.122001",
+      "primary_topic": {"id": "https://openalex.org/T10800", "display_name": "Telecom Churn Analytics"},
+      "concepts": [{"display_name": "Customer Churn"}, {"display_name": "Classification"}, {"display_name": "LightGBM"}],
+      "authorships": [
+        {"author": {"display_name": "Carlos Mendez"}}
+      ],
+      "open_access": {"is_oa": true, "oa_url": "https://europepmc.org/articles/PMC10999881?pdf=render"},
+      "best_oa_location": {
+        "pdf_url": "https://europepmc.org/articles/PMC10999881?pdf=render",
+        "landing_page_url": "https://europepmc.org/articles/PMC10999881"
+      },
+      "abstract_inverted_index": {
+        "Telecom": [0], "customer": [1], "churn": [2], "classification": [3], "with": [4], "SHAP": [5], "explanations.": [6]
+      }
+    },
+    {
+      "id": "https://openalex.org/W4388800111",
+      "title": "Physics-Informed Neural Networks for Lithium-Ion Battery Degradation Forecasting",
+      "publication_date": "2025-01-10",
+      "publication_year": 2025,
+      "cited_by_count": 28,
+      "relevance_score": 44.0,
+      "doi": "https://doi.org/10.1038/s41598-025-00111-2",
+      "primary_topic": {"id": "https://openalex.org/T11000", "display_name": "Battery State of Health Prognostics"},
+      "concepts": [{"display_name": "Physics-Informed Neural Networks"}, {"display_name": "Battery Degradation"}, {"display_name": "Time Series"}],
+      "authorships": [
+        {"author": {"display_name": "Mei Lin"}}
+      ],
+      "open_access": {"is_oa": true, "oa_url": "https://www.nature.com/articles/s41598-025-00111-2.pdf"},
+      "best_oa_location": {
+        "pdf_url": "https://www.nature.com/articles/s41598-025-00111-2.pdf",
+        "landing_page_url": "https://www.nature.com/articles/s41598-025-00111-2"
+      },
+      "abstract_inverted_index": {
+        "Physics": [0], "informed": [1], "neural": [2], "networks": [3], "model": [4], "battery": [5], "degradation": [6], "curves.": [7]
+      }
+    }
+  ]
+}

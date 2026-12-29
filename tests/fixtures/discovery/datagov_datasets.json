@@ -1,0 +1,14 @@
+{
+  "result": {
+    "results": [
+      {
+        "id": "us-hospital-readmission-metrics",
+        "name": "us-hospital-readmission-metrics",
+        "title": "CMS Hospital Readmission Reduction Metrics",
+        "license_title": "Public Domain",
+        "tags": [{"name": "healthcare"}, {"name": "hospital"}, {"name": "tabular"}],
+        "resources": [{"format": "CSV", "size": 3145728, "url": "https://catalog.data.gov/dataset/us-hospital-readmission-metrics"}]
+      }
+    ]
+  }
+}
