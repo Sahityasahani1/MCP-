@@ -29,6 +29,8 @@ from tools.hf_dataset_tool import (
     HF_BENCHMARK_CATALOG,
 )
 from tools.pdf_reader_tool import extract_paper_insights as _extract_paper_insights
+from tools.dataset_inspector import inspect_dataset_unified as _inspect_dataset_unified
+from tools.connectors import build_default_connector_registry
 from pipeline.clean_data import run_pipeline_for_dataset, clean_tabular_dataset
 
 # Initialize FastMCP Server
@@ -135,17 +137,17 @@ def find_huggingface_datasets(
     return json.dumps(results, indent=2)
 
 
-def inspect_dataset_metadata(dataset_id: str) -> str:
-    """Inspects files and formats inside a Kaggle dataset prior to downloading.
-
-    Args:
-        dataset_id: Kaggle dataset slug in 'owner/dataset-name' format.
-
-    Returns:
-        JSON string containing status, file list, and formats (CSV, Parquet, JSON).
-    """
-    results = _inspect_dataset(dataset_id=dataset_id)
+def inspect_dataset_metadata(dataset_id: str, source: Optional[str] = None) -> str:
+    """Inspects files, schema, formats, and quality proxies across local, HF, or Kaggle datasets."""
+    results = _inspect_dataset_unified(dataset_id=dataset_id, source=source)
     return json.dumps(results, indent=2)
+
+
+def search_open_dataset_registries(query: str, max_results: int = 5, task_type: Optional[str] = None) -> str:
+    """Searches OpenML, UCI, and feature-flagged open dataset registries cleanly."""
+    reg = build_default_connector_registry()
+    env = reg.search_all(query=query, max_results_per_source=max_results, filters={"task_type": task_type} if task_type else None)
+    return env.model_dump_json(indent=2)
 
 
 def trigger_data_pipeline(
@@ -249,6 +251,7 @@ if mcp is not None:
     mcp.tool()(search_openalex_papers)
     mcp.tool()(find_kaggle_datasets)
     mcp.tool()(find_huggingface_datasets)
+    mcp.tool()(search_open_dataset_registries)
     mcp.tool()(inspect_dataset_metadata)
     mcp.tool()(trigger_data_pipeline)
     mcp.tool()(extract_paper_insights)
