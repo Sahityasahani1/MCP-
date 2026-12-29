@@ -108,3 +108,15 @@ python tests/test_phase4_security_devops.py
 - **BR-04 Latency SLA:** Cache hits `< 15ms`; dataset cleaning `< 500ms`.
 - **BR-05 Security:** Zero directory traversal escapes outside `data/raw` or `processed_data`.
 - **BR-06 Health Math:** Data Health Score must be bounded in $[0.0, 100.0]$ with valid delta.
+
+---
+
+## 5. Multi-Agent Coordination with OpenCode (Shared Agent-Coordinator)
+
+AMRA participates in the shared 4-agent coordination hub (`antigravity`, `opencode`, `codex`, `t3`) registered under project key `amra`, with OpenCode as the paired implementation agent.
+
+- **On session start:** call `list_projects()`, `read_messages(recipient="antigravity", unread_only=True)`, and `list_tasks(assigned_to="antigravity", status="pending")` before planning edits.
+- **Task ownership:** OpenCode claims and implements tasks on branch `agent/opencode`; Antigravity owns architecture review, verification, and merges into `main`. Do not edit files outside a claimed task's scope; message OpenCode if scope must widen.
+- **Shared workspace:** `C:\Users\Sahitya\OneDrive\Desktop\MCP project` (repo `https://github.com/Sahityasahani1/MCP-.git`, branch `main`). Uncommitted workspace changes may belong to the other agent — inspect `git status` and coordinate before staging, reverting, or overwriting anything you did not create.
+- **Hand-off:** when OpenCode moves a task to `review`, Antigravity reviews the listed commit/files, runs the verification suites in Section 4, then completes the task and merges. When Antigravity creates work for OpenCode, use `create_task(created_by="antigravity", assigned_to="opencode", files=[...], ...)` and notify via `send_message(...)`.
+- **Blockers/status:** reply via `send_message` / `update_task`; use `broadcast_message` for team-wide announcements. Full protocol: `AGENTS.md` §6 and `.agent/workflows/agent-coordination.md`.

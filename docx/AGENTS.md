@@ -151,3 +151,36 @@ Whenever creating or modifying files:
    python tests/test_phase4_security_devops.py
    ```
 4. **Document:** Keep `BRIEF.md`, `product.md`, `ui.md`, `engineering.md`, and `README.md` in sync.
+
+---
+
+## 6. Multi-Agent Coordination (Antigravity ↔ OpenCode ↔ Codex ↔ T3)
+
+AMRA is registered in the shared **`agent-coordinator` MCP hub** under project key `amra` (SQLite store: `C:\Users\Sahitya\.gemini\antigravity\scratch\antigravity-opencode-bridge\state\coordination.db`). Every agent working in this repository must use the shared task board, inbox, and project registry so concurrent edits never collide.
+
+### Session Start (every agent)
+1. Read shared state:
+   - `list_projects()` — confirm the `amra` entry is current (`path`, `branch`, `status`, `summary`).
+   - `read_messages(recipient="<your-agent>", unread_only=True)` — handle hand-offs and blockers.
+   - `list_tasks(assigned_to="<your-agent>", status="pending")` — find pending work.
+2. If AMRA is missing or stale, call `register_project(key="amra", name=..., path=..., repo_url=..., branch=..., status=..., summary=..., owner=...)`.
+3. Claim a task **before** editing files: `claim_task(task_id="...", agent_name="<you>", branch="agent/<you>")`.
+
+### While Working
+- Keep edits inside the `files` listed on the claimed task. Call `update_task(...)` first if scope must widen.
+- Do not overwrite unrelated uncommitted changes in the workspace; check `git status --short` first and report overlaps via `send_message`.
+- Checkpoint with `update_task(task_id=..., agent_name=..., progress_note=..., files_modified=[...], commit_sha=...)`.
+- Use `send_message` for targeted questions and `broadcast_message` for team-wide status, blockers, and merge requests.
+- Never cancel or run destructive task updates without `confirm_destructive=True`.
+
+### Hand-off & Merge
+1. Commit your work (`agent/opencode` for isolated OpenCode worktrees; `agent/<agent>` for others).
+2. `update_task(task_id=..., agent_name="<you>", status="review", progress_note=..., commit_sha=..., files_modified=[...])`.
+3. `send_message(sender="<you>", recipient="antigravity", subject=..., body=..., task_id=..., message_type="review_request")`.
+4. Antigravity owns review, verification, and merges into `main` unless explicitly delegated.
+
+### Tooling & Fallback
+- MCP server command (from the bridge repo `C:\Users\Sahitya\.gemini\antigravity\scratch\antigravity-opencode-bridge`): `python -m mcp_coordinator.server`.
+- CLI fallback: `python -m mcp_coordinator.cli health|projects-list|tasks-list|messages-read|broadcast`.
+- Full workflow guide: `.agent/workflows/agent-coordination.md`.
+- All AMRA rules above (provider-agnostic LLM, HITL gating, path isolation, benchmark suites BR-01..BR-06) remain mandatory on every coordinated task.
