@@ -191,7 +191,10 @@ def _search_via_http_fallback(formatted_query: str, max_results: int, sort_by: s
         raise err
     response.raise_for_status()
 
-    root = ET.fromstring(response.text)
+    try:
+        root = ET.fromstring(response.text)
+    except ET.ParseError as exc:
+        raise ValueError(f"Malformed Atom XML from arXiv: {exc}") from exc
     ns = {"atom": "http://www.w3.org/2005/Atom"}
     results = []
 
