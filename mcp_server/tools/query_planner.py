@@ -38,15 +38,21 @@ DOMAIN_SYNONYM_ONTOLOGY: Dict[str, List[str]] = {
     **{k: [v] for k, v in QUERY_ACRONYMS.items()},
     "housing": ["house price", "real estate"],
     "house": ["housing", "real estate"],
-    "energy": ["electricity load", "power consumption"],
+    "energy": ["electricity load", "power consumption", "hourly energy consumption"],
+    "electricity": ["hourly energy consumption", "power consumption"],
+    "pjm": ["hourly energy consumption", "electricity load"],
+    "hourly": ["hourly energy consumption", "time series"],
     "battery": ["lithium-ion", "cell degradation"],
     "heart": ["cardiac", "clinical survival"],
     "credit": ["credit card", "credit risk"],
     "warehouse": ["inventory", "supply chain"],
+    "bike": ["bike sharing", "demand regression"],
     "lightgbm": ["gradient boosted decision trees", "gbdt"],
     "xgboost": ["gradient boosted trees", "gbdt"],
     "transformer": ["self-attention", "attention architecture"],
     "anomaly": ["outlier detection", "fraud detection"],
+    "rag": ["retrieval augmented generation", "question answering", "nlp"],
+    "dpo": ["direct preference optimization", "question answering", "nlp"],
 }
 
 _ARXIV_CATEGORY_HINTS: Dict[str, List[str]] = {
@@ -90,7 +96,11 @@ def _classify_intent(message: str, clean_query: str) -> tuple[str, Optional[str]
     is_compare = any(k in msg_lower for k in ("compare methodology", "deep dive", "extract from pdf", "read pdf"))
     paper_kw = any(
         re.search(rf"\b{re.escape(w)}\b", msg_lower)
-        for w in ("paper", "papers", "arxiv", "openalex", "literature", "research", "survey", "citation", "citations", "methodology", "loss function", "compare", "sota")
+        for w in (
+            "paper", "papers", "arxiv", "openalex", "literature", "research", "survey", "surveys",
+            "citation", "citations", "methodology", "loss function", "compare", "sota",
+            "why", "outperform", "outperforms", "vs", "versus", "neural", "models",
+        )
     ) or bool(re.search(r"\b(?:cs|stat|q-bio|physics|math)\.[a-zA-Z-]+\b", msg_lower))
 
     dataset_kw = has_slug or any(

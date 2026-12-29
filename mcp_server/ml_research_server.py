@@ -16,22 +16,12 @@ CURRENT_DIR = Path(__file__).resolve().parent
 if str(CURRENT_DIR) not in sys.path:
     sys.path.insert(0, str(CURRENT_DIR))
 
-from tools.arxiv_tool import search_academic_papers as _search_arxiv
-from tools.openalex_tool import search_openalex_papers as _search_openalex
-from tools.kaggle_tool import (
-    find_kaggle_datasets as _find_kaggle,
-    inspect_dataset as _inspect_dataset,
-    download_kaggle_dataset as _download_kaggle,
-)
-from tools.hf_dataset_tool import (
-    find_huggingface_datasets as _find_huggingface,
-    download_huggingface_dataset as _download_huggingface,
-    HF_BENCHMARK_CATALOG,
-)
-from tools.pdf_reader_tool import extract_paper_insights as _extract_paper_insights
-from tools.dataset_inspector import inspect_dataset_unified as _inspect_dataset_unified
-from tools.connectors import build_default_connector_registry
+from tools.kaggle_tool import download_kaggle_dataset as _download_kaggle
+from tools.hf_dataset_tool import download_huggingface_dataset as _download_huggingface, HF_BENCHMARK_CATALOG
+from services.discovery_service import DiscoveryService
 from pipeline.clean_data import run_pipeline_for_dataset, clean_tabular_dataset
+
+_discovery_service = DiscoveryService()
 
 # Initialize FastMCP Server
 try:
@@ -64,8 +54,8 @@ def search_academic_papers(
     Returns:
         JSON string containing verified paper metadata (title, authors, summary, direct PDF link).
     """
-    results = _search_arxiv(query=query, max_results=max_results, sort_by=sort_by, use_cache=use_cache)
-    return json.dumps(results, indent=2)
+    env = _discovery_service._safe_call_env("arXiv", _discovery_service._arxiv_searcher, query=query, max_results=max_results, sort_by=sort_by, use_cache=use_cache)
+    return json.dumps(env.items, indent=2)
 
 
 def search_openalex_papers(
@@ -85,8 +75,8 @@ def search_openalex_papers(
     Returns:
         JSON string containing peer-reviewed paper metadata, citations, DOI, and open access PDFs.
     """
-    results = _search_openalex(query=query, max_results=max_results, sort_by=sort_by, use_cache=use_cache)
-    return json.dumps(results, indent=2)
+    env = _discovery_service._safe_call_env("OpenAlex", _discovery_service._openalex_searcher, query=query, max_results=max_results, sort_by=sort_by, use_cache=use_cache)
+    return json.dumps(env.items, indent=2)
 
 
 def find_kaggle_datasets(
@@ -108,14 +98,16 @@ def find_kaggle_datasets(
     Returns:
         JSON string of dataset IDs, titles, sizes, usability scores, and URLs.
     """
-    results = _find_kaggle(
+    env = _discovery_service._safe_call_env(
+        "Kaggle",
+        _discovery_service._kaggle_searcher,
         query=query,
         max_results=max_results,
         min_usability_score=min_usability_score,
         max_size_mb=max_size_mb,
         use_cache=use_cache,
     )
-    return json.dumps(results, indent=2)
+    return json.dumps(env.items, indent=2)
 
 
 def find_huggingface_datasets(
@@ -133,20 +125,23 @@ def find_huggingface_datasets(
     Returns:
         JSON string of dataset IDs, titles, downloads, likes, and URLs.
     """
-    results = _find_huggingface(query=query, max_results=max_results, use_cache=use_cache)
-    return json.dumps(results, indent=2)
+    env = _discovery_service._safe_call_env("Hugging Face", _discovery_service._hf_searcher, query=query, max_results=max_results, use_cache=use_cache)
+    return json.dumps(env.items, indent=2)
 
 
 def inspect_dataset_metadata(dataset_id: str, source: Optional[str] = None) -> str:
     """Inspects files, schema, formats, and quality proxies across local, HF, or Kaggle datasets."""
-    results = _inspect_dataset_unified(dataset_id=dataset_id, source=source)
+    results = _discovery_service.inspect_dataset(dataset_id=dataset_id, source=source)
     return json.dumps(results, indent=2)
 
 
 def search_open_dataset_registries(query: str, max_results: int = 5, task_type: Optional[str] = None) -> str:
     """Searches OpenML, UCI, and feature-flagged open dataset registries cleanly."""
-    reg = build_default_connector_registry()
-    env = reg.search_all(query=query, max_results_per_source=max_results, filters={"task_type": task_type} if task_type else None)
+    env = _discovery_service._registry.search_all(
+        query=query,
+        max_results_per_source=max_results,
+        filters={"task_type": task_type} if task_type else None,
+    )
     return env.model_dump_json(indent=2)
 
 
@@ -240,7 +235,7 @@ def trigger_data_pipeline(
 def extract_paper_insights(pdf_url: str, focus_query: str = "") -> str:
     """Safely extracts grounded text excerpts from a verified open-access academic PDF."""
     try:
-        res = _extract_paper_insights(pdf_url=pdf_url, focus_query=focus_query)
+        res = _discovery_service.extract_pdf(pdf_url=pdf_url, focus_query=focus_query)
         return json.dumps(res, indent=2)
     except Exception as exc:
         return json.dumps({"status": "error", "pdf_url": pdf_url, "error_message": str(exc)}, indent=2)

@@ -60,17 +60,22 @@ def _norm_title(title: str) -> str:
     return re.sub(r"[^a-z0-9]", "", (title or "").lower())[:48]
 
 
-def _paper_matches_expected(paper: Dict[str, Any], expected_ids: List[str], expected_dois: List[str]) -> bool:
+def _covered_expected_ids(paper: Dict[str, Any], expected_ids: List[str], expected_dois: List[str]) -> List[str]:
     pid = re.sub(r"v\d+$", "", str(paper.get("id", "") or ""))
     arxiv_id = re.sub(r"v\d+$", "", str(paper.get("arxiv_id", "") or ""))
     doi = str(paper.get("doi", "") or "")
+    matched: List[str] = []
     for exp in expected_ids:
         clean_exp = re.sub(r"v\d+$", "", exp)
         if clean_exp and (clean_exp == pid or clean_exp == arxiv_id):
-            return True
+            matched.append(clean_exp)
     if doi and doi in expected_dois:
-        return True
-    return False
+        matched.append(doi)
+    return matched
+
+
+def _paper_matches_expected(paper: Dict[str, Any], expected_ids: List[str], expected_dois: List[str]) -> bool:
+    return bool(_covered_expected_ids(paper, expected_ids, expected_dois))
 
 
 class _FakeHTTPResponse:
@@ -96,15 +101,17 @@ class _FakeHTTPResponse:
 def _filter_arxiv_xml(atom_xml: str, query_text: str) -> bytes:
     root = ET.fromstring(atom_xml)
     ns = {"atom": "http://www.w3.org/2005/Atom"}
-    q_tokens = {t for t in re.findall(r"[a-z0-9]+", query_text.lower()) if len(t) > 2}
+    # Strip arXiv cat: filters and Boolean operators while keeping ti:/abs:/all: search terms intact
+    cleaned_expr = re.sub(r"\bcat:[^\s()]+", " ", query_text)
+    cleaned_expr = re.sub(r"\b(?:ti|abs|all|au):", " ", cleaned_expr)
+    cleaned_expr = re.sub(r"\b(?:AND|OR|NOT)\b", " ", cleaned_expr)
+    q_tokens = {t for t in re.findall(r"[a-z0-9]+", cleaned_expr.lower()) if len(t) > 2}
     out_root = ET.Element("{http://www.w3.org/2005/Atom}feed")
     for entry in root.findall("atom:entry", ns):
         txt = (
             (entry.findtext("atom:title", default="", namespaces=ns) or "")
             + " "
             + (entry.findtext("atom:summary", default="", namespaces=ns) or "")
-            + " "
-            + " ".join(c.attrib.get("term", "") for c in entry.findall("atom:category", ns))
         ).lower()
         if any(tok in txt for tok in q_tokens):
             out_root.append(entry)
@@ -133,11 +140,60 @@ def _filter_hf_json(hf_items: List[Dict[str, Any]], query_text: str) -> bytes:
     return json.dumps(matched).encode("utf-8")
 
 
+def _filter_uci_json(uci_items: List[Dict[str, Any]], query_text: str) -> bytes:
+    q_tokens = {t for t in re.findall(r"[a-z0-9]+", query_text.lower()) if len(t) > 2}
+    matched = []
+    for item in uci_items:
+        corpus = f"{item.get('name', '')} {item.get('slug', '')} {item.get('task', '')} {item.get('area', '')}".lower()
+        if any(tok in corpus for tok in q_tokens):
+            matched.append(item)
+    return json.dumps(matched).encode("utf-8")
+
+
+def _filter_datagov_json(dg_data: Dict[str, Any], query_text: str) -> bytes:
+    q_tokens = {t for t in re.findall(r"[a-z0-9]+", query_text.lower()) if len(t) > 2}
+    matched = []
+    for item in dg_data.get("result", {}).get("results", []):
+        tags = " ".join(t.get("name", "") if isinstance(t, dict) else str(t) for t in (item.get("tags") or []))
+        corpus = f"{item.get('id', '')} {item.get('title', '')} {tags}".lower()
+        if any(tok in corpus for tok in q_tokens):
+            matched.append(item)
+    return json.dumps({"result": {"results": matched}}).encode("utf-8")
+
+
+def _build_fake_kaggle_api(kaggle_items: List[Dict[str, Any]], kaggle_files: Dict[str, Any]):
+    class _Obj:
+        def __init__(self, d):
+            for k, v in d.items():
+                setattr(self, k, v)
+            self.size = f"{round(float(d.get('totalBytes', 0)) / (1024 * 1024), 2)}MB"
+
+    class _FakeKaggleApi:
+        def authenticate(self):
+            return None
+
+        def dataset_list(self, search="", page=1, **kwargs):
+            q_toks = {t for t in re.findall(r"[a-z0-9]+", str(search).lower()) if len(t) > 2}
+            out = []
+            for item in kaggle_items:
+                corpus = f"{item.get('ref', '')} {item.get('title', '')} {' '.join(item.get('tags') or [])}".lower()
+                if not q_toks or any(t in corpus for t in q_toks):
+                    out.append(_Obj(item))
+            return out
+
+        def dataset_list_files(self, dataset_id):
+            files = kaggle_files.get(dataset_id, [])
+            return [_Obj({"name": f}) for f in files]
+
+    return _FakeKaggleApi
+
+
 def _mock_offline_transport():
     arxiv_xml = _load_fixture("arxiv_atom.xml")
     oa_data = _load_fixture("openalex_works.json")
     hf_items = _load_fixture("hf_datasets.json")
     openml_data = _load_fixture("openml_datasets.json")
+    uci_data = _load_fixture("uci_datasets.json")
     zenodo_data = _load_fixture("zenodo_records.json")
     datagov_data = _load_fixture("datagov_datasets.json")
 
@@ -155,13 +211,19 @@ def _mock_offline_transport():
             return _FakeHTTPResponse(_filter_openalex_json(oa_data, q))
         if "huggingface.co" in host:
             q = " ".join(qs.get("search", [""]))
+            if not q and qs.get("task_categories"):
+                q = " ".join(qs.get("task_categories", [""]))
             return _FakeHTTPResponse(_filter_hf_json(hf_items, q))
         if "openml.org" in host:
             return _FakeHTTPResponse(json.dumps(openml_data).encode("utf-8"))
+        if "uci.edu" in host:
+            q = " ".join(qs.get("search", [""]))
+            return _FakeHTTPResponse(_filter_uci_json(uci_data, q))
         if "zenodo.org" in host:
             return _FakeHTTPResponse(json.dumps(zenodo_data).encode("utf-8"))
         if "data.gov" in host:
-            return _FakeHTTPResponse(json.dumps(datagov_data).encode("utf-8"))
+            q = " ".join(qs.get("q", [""]))
+            return _FakeHTTPResponse(_filter_datagov_json(datagov_data, q))
         raise RuntimeError(f"Offline eval blocked unexpected URL: {url}")
 
     def fake_requests_get(url, *args, **kwargs):
@@ -207,11 +269,24 @@ def _run_evaluation_with_cache(
     golden, iso_cache, fake_urlopen, fake_requests_get,
     _extract_search_keywords, _expand_search_query, save_baseline_path,
 ) -> Dict[str, Any]:
+        kaggle_items = _load_fixture("kaggle_datasets.json")
+        kaggle_files = _load_fixture("kaggle_files.json")
+        fake_kaggle_cls = _build_fake_kaggle_api(kaggle_items, kaggle_files)
+        fake_kaggle_mod = type(sys)("kaggle.api.kaggle_api_extended")
+        fake_kaggle_mod.KaggleApi = fake_kaggle_cls
+        fake_kaggle_pkg = type(sys)("kaggle.api")
+        fake_kaggle_pkg.kaggle_api_extended = fake_kaggle_mod
+        fake_kaggle_root = type(sys)("kaggle")
+        fake_kaggle_root.api = fake_kaggle_pkg
+
         with patch.object(cache_mod, "global_cache", iso_cache), \
              patch.object(arxiv_mod, "global_cache", iso_cache), \
              patch.object(oa_mod, "global_cache", iso_cache), \
              patch.object(hf_mod, "global_cache", iso_cache), \
              patch.object(kaggle_mod, "global_cache", iso_cache), \
+             patch.object(kaggle_mod, "_has_kaggle_credentials", return_value=True), \
+             patch.dict("os.environ", {"ENABLE_DATAGOV_CONNECTOR": "true", "DEMO_MODE": "false"}), \
+             patch.dict(sys.modules, {"kaggle": fake_kaggle_root, "kaggle.api": fake_kaggle_pkg, "kaggle.api.kaggle_api_extended": fake_kaggle_mod}), \
              patch("urllib.request.urlopen", side_effect=fake_urlopen), \
              patch("requests.get", side_effect=fake_requests_get), \
              patch.object(arxiv_mod, "_search_via_arxiv_package", side_effect=RuntimeError("Force HTTP atom fixture")):
@@ -331,11 +406,14 @@ def _run_evaluation_with_cache(
                 exp_dois = item.get("expected_dois", [])
                 if exp_pids or exp_dois:
                     rels = [1 if _paper_matches_expected(p, exp_pids, exp_dois) else 0 for p in papers[:10]]
-                    # Unique matched expected IDs in top 10
-                    matched_slots = sum(1 for r in rels if r > 0)
-                    recall = min(1.0, matched_slots / max(1, len(set(exp_pids) or set(exp_dois))))
+                    covered_ids = set()
+                    for p in papers[:10]:
+                        covered_ids.update(_covered_expected_ids(p, exp_pids, exp_dois))
+                    clean_exp_set = {re.sub(r"v\d+$", "", e) for e in (exp_pids or exp_dois)}
+                    recall = min(1.0, len(covered_ids & clean_exp_set) / max(1, len(clean_exp_set)))
                     paper_recalls.append(recall)
-                    paper_ndcgs.append(_compute_ndcg_at_k(rels, max(1, len(exp_pids)), k=10))
+                    unique_rel_slots = max(1, sum(1 for r in rels if r > 0) + len(clean_exp_set - covered_ids))
+                    paper_ndcgs.append(_compute_ndcg_at_k(rels, unique_rel_slots, k=10))
                     first_rank = next((idx + 1 for idx, r in enumerate(rels) if r > 0), None)
                     paper_mrrs.append((1.0 / first_rank) if first_rank else 0.0)
 

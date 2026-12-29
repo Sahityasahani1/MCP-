@@ -189,7 +189,7 @@ def _compute_bm25_lexical_score(query_tokens: List[str], doc_title: str, doc_sum
 
 def _score_concept_coverage(plan: QueryPlan, title: str, summary: str, categories: List[str]) -> float:
     if not plan.concepts:
-        return 0.5
+        return 0.0
     corpus_text = f"{title} {summary} {' '.join(categories)}".lower()
     corpus_tokens = set(_tokenize(corpus_text))
     covered = 0.0
@@ -293,7 +293,14 @@ def rank_papers(
         return []
 
     query_tokens = list(dict.fromkeys(_tokenize(f"{query_plan.clean_query} {query_plan.expanded_query}")))
-    # Remove single-char noise tokens
+    # Remove single-char and generic meta query tokens before scoring/gating
+    _noise = {
+        "paper", "papers", "research", "study", "studies", "method", "methods",
+        "data", "dataset", "datasets", "find", "search", "recent", "sota", "state", "art",
+        "explain", "compare", "methodology", "benchmark", "benchmarks", "high", "citation",
+        "citations", "open", "access", "pdf", "pdfs", "verified", "why", "how", "what", "vs",
+    }
+    domain_tokens = [t for t in query_tokens if len(t) > 1 and t not in _noise]
     query_tokens = [t for t in query_tokens if len(t) > 1]
 
     # Corpus IDF across candidates cleanly without extra libs
@@ -308,16 +315,24 @@ def rank_papers(
 
     now_year = datetime.datetime.now().year
     plan_cats_low = {c.lower() for c in query_plan.categories}
+    kept: List[Dict[str, Any]] = []
 
     for p in fused:
         title = p.get("title") or ""
         summary = p.get("summary") or ""
         cats = [str(c) for c in (p.get("categories") or [])]
+        doc_tokens = set(_tokenize(f"{title} {summary} {' '.join(cats)}"))
 
         lex = _compute_bm25_lexical_score(query_tokens, title, summary, idf_map)
         concept_cov = _score_concept_coverage(query_plan, title, summary, cats)
         if plan_cats_low and any(c.lower() in plan_cats_low for c in cats):
             concept_cov = min(1.0, concept_cov + 0.15)
+
+        domain_hits = sum(1 for dt in domain_tokens if dt in doc_tokens)
+        # Drop completely off-topic noise papers when domain tokens exist [P3.4 / zero-result precision]
+        if domain_tokens and domain_hits == 0 and concept_cov < 0.15 and lex < 0.05:
+            continue
+
         recency = _score_recency(p.get("published", ""), now_year=now_year)
         cit_vel = _score_citation_velocity(p.get("citation_count"), p.get("published", ""), now_year=now_year)
         rrf_val = float(p.pop("_rrf_score", 0.5))
@@ -333,7 +348,7 @@ def rank_papers(
             + 0.10 * source_quality
             + 0.05 * has_oa
         )
-        # Penalize papers with zero topical overlap so unrelated citation giants never dominate
+        # Penalize weak/partial matches so unrelated citation giants never outrank topical papers
         if lex < 0.08 and concept_cov < 0.20:
             raw_score *= 0.35
 
@@ -352,8 +367,9 @@ def rank_papers(
         p["relevance_score"] = score
         p["ranking_reasons"] = reasons
         p["has_oa_pdf"] = bool(has_oa > 0)
+        kept.append(p)
 
-    fused.sort(
+    kept.sort(
         key=lambda x: (
             x.get("relevance_score", 0.0),
             1 if x.get("has_oa_pdf") else 0,
@@ -365,7 +381,7 @@ def rank_papers(
 
     final = _optional_llm_rerank_papers(
         query_plan.expanded_query or query_plan.clean_query,
-        fused,
+        kept,
         llm_reranker=llm_reranker,
         use_cache=use_cache,
     )

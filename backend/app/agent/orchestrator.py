@@ -16,11 +16,7 @@ MCP_DIR = Path(__file__).resolve().parent.parent.parent.parent / "mcp_server"
 if str(MCP_DIR) not in sys.path:
     sys.path.insert(0, str(MCP_DIR))
 
-from tools.arxiv_tool import search_academic_papers, search_academic_papers_envelope
-from tools.openalex_tool import search_openalex_papers, search_openalex_papers_envelope
-from tools.kaggle_tool import find_kaggle_datasets, find_kaggle_datasets_envelope
-from tools.hf_dataset_tool import find_huggingface_datasets, find_huggingface_datasets_envelope
-from tools.pdf_reader_tool import extract_paper_insights
+from services.discovery_service import DiscoveryService
 from tools.query_utils import (
     QUERY_ACRONYMS,
     STOP_PHRASES,
@@ -50,6 +46,9 @@ from ..schemas.events import (
 
 # Active pending approval tokens (shared with distributed state_store)
 PENDING_APPROVALS: Dict[str, Dict[str, Any]] = state_store.pending_approvals
+
+# Unified discovery boundary [P3.0 / P3.6]
+_default_discovery_service = DiscoveryService()
 
 
 def _inspect_local_schema(dataset_id: str, user_id: Optional[str]) -> Dict[str, Any]:
@@ -234,112 +233,38 @@ class AgentOrchestrator:
             local_dataset_id = route_info["local_dataset_id"]
             is_academic = route_info["is_academic"]
 
+            # Dataset discovery strictly respects classify_query_intent (paper-only stays paper-only) [P1.4]
+            is_dataset = route_info["is_dataset"]
+
             if is_academic:
                 yield f"data: {ThoughtEvent(content='Searching academic literature...').model_dump_json()}\n\n"
                 yield f"data: {ToolStartEvent(tool='search_academic_papers', args={'query': clean_keywords, 'sources': ['arXiv', 'OpenAlex']}).model_dump_json()}\n\n"
 
-                arxiv_future = asyncio.to_thread(search_academic_papers_envelope, query=clean_keywords, max_results=5)
-                openalex_future = asyncio.to_thread(search_openalex_papers_envelope, query=expanded_q, max_results=5)
-
-                results_pair = await asyncio.gather(arxiv_future, openalex_future, return_exceptions=True)
-                arxiv_papers: List[Dict[str, Any]] = []
-                openalex_papers: List[Dict[str, Any]] = []
-
-                if isinstance(results_pair[0], Exception):
-                    source_warnings.append(f"arXiv search failed: {results_pair[0]}")
-                else:
-                    arxiv_papers = list(results_pair[0].items)
-                    source_statuses.extend([s.model_dump() for s in results_pair[0].sources])
-                    source_warnings.extend(results_pair[0].warnings)
-
-                if isinstance(results_pair[1], Exception):
-                    source_warnings.append(f"OpenAlex search failed: {results_pair[1]}")
-                else:
-                    openalex_papers = list(results_pair[1].items)
-                    source_statuses.extend([s.model_dump() for s in results_pair[1].sources])
-                    source_warnings.extend(results_pair[1].warnings)
-
-                for p in arxiv_papers:
-                    p.setdefault("source", "arXiv")
-                    p.setdefault("citation_count", None)
-
-                # Merge & deduplicate by normalized title
-                all_papers = []
-                seen_titles = set()
-                for p in (openalex_papers + arxiv_papers):
-                    norm_t = re.sub(r"[^a-z0-9]", "", p.get("title", "").lower())[:40]
-                    if norm_t and norm_t not in seen_titles:
-                        seen_titles.add(norm_t)
-                        all_papers.append(p)
-
-                # Sort by verified citation count descending (nulls last)
-                all_papers.sort(key=lambda x: (x.get("citation_count") or 0), reverse=True)
-                found_papers = all_papers[:5]
-
-                yield f"data: {ToolResultEvent(tool='search_academic_papers', result=found_papers).model_dump_json()}\n\n"
-                await asyncio.sleep(0.05)
-
-            # Dataset discovery strictly respects classify_query_intent (paper-only stays paper-only) [P1.4]
-            is_dataset = route_info["is_dataset"]
-
             if is_dataset:
                 yield f"data: {ThoughtEvent(content='Searching public datasets...').model_dump_json()}\n\n"
-                yield f"data: {ToolStartEvent(tool='find_kaggle_datasets', args={'query': clean_keywords, 'sources': ['Kaggle', 'Hugging Face']}).model_dump_json()}\n\n"
+                yield f"data: {ToolStartEvent(tool='find_kaggle_datasets', args={'query': clean_keywords, 'sources': ['Kaggle', 'Hugging Face', 'OpenML', 'UCI']}).model_dump_json()}\n\n"
 
-                kaggle_future = asyncio.to_thread(find_kaggle_datasets_envelope, query=clean_keywords, max_results=5)
-                hf_future = asyncio.to_thread(find_huggingface_datasets_envelope, query=expanded_q, max_results=5)
-
-                results_ds = await asyncio.gather(kaggle_future, hf_future, return_exceptions=True)
-                kaggle_ds: List[Dict[str, Any]] = []
-                hf_ds: List[Dict[str, Any]] = []
-
-                if isinstance(results_ds[0], Exception):
-                    source_warnings.append(f"Kaggle search failed: {results_ds[0]}")
-                else:
-                    kaggle_ds = list(results_ds[0].items)
-                    source_statuses.extend([s.model_dump() for s in results_ds[0].sources])
-                    source_warnings.extend(results_ds[0].warnings)
-
-                if isinstance(results_ds[1], Exception):
-                    source_warnings.append(f"Hugging Face search failed: {results_ds[1]}")
-                else:
-                    hf_ds = list(results_ds[1].items)
-                    source_statuses.extend([s.model_dump() for s in results_ds[1].sources])
-                    source_warnings.extend(results_ds[1].warnings)
-
-                for d in kaggle_ds:
-                    d.setdefault("source", "Kaggle")
-
-                all_datasets = []
-                seen_ids = set()
-                kw_tokens = set(re.findall(r"\w+", clean_keywords.lower()))
-
-                for d in (kaggle_ds + hf_ds):
-                    ds_id = d.get("dataset_id", "").lower()
-                    if ds_id and ds_id not in seen_ids:
-                        seen_ids.add(ds_id)
-                        # Compute relevance score against research keywords
-                        search_corpus = (d.get("title", "") + " " + ds_id + " " + " ".join(d.get("tags", []))).lower()
-                        overlap_score = sum(1 for kw in kw_tokens if kw in search_corpus)
-                        d["_relevance_score"] = overlap_score
-                        all_datasets.append(d)
-
-                # Sort by keyword relevance first, then download count & usability
-                all_datasets.sort(
-                    key=lambda x: (
-                        x.get("_relevance_score", 0),
-                        (x.get("download_count") or 0),
-                        x.get("usability_score", 0.0),
-                    ),
-                    reverse=True,
+            if is_academic or is_dataset:
+                disc_plan = _default_discovery_service.build_plan(message)
+                disc_out = await _default_discovery_service.discover_async(
+                    message,
+                    include_papers=is_academic,
+                    include_datasets=is_dataset,
+                    use_cache=True,
+                    plan=disc_plan,
                 )
-                for d in all_datasets:
-                    d.pop("_relevance_score", None)
+                source_statuses.extend(disc_out.get("source_statuses", []))
+                source_warnings.extend(disc_out.get("warnings", []))
 
-                found_datasets = all_datasets[:4]
+                if is_academic:
+                    found_papers = disc_out.get("papers", [])[:5]
+                    yield f"data: {ToolResultEvent(tool='search_academic_papers', result=found_papers).model_dump_json()}\n\n"
+                    await asyncio.sleep(0.05)
 
-                yield f"data: {ToolResultEvent(tool='find_kaggle_datasets', result=found_datasets).model_dump_json()}\n\n"
-                await asyncio.sleep(0.05)
+                if is_dataset:
+                    found_datasets = disc_out.get("datasets", [])[:4]
+                    yield f"data: {ToolResultEvent(tool='find_kaggle_datasets', result=found_datasets).model_dump_json()}\n\n"
+                    await asyncio.sleep(0.05)
 
             # Check for data cleaning / execution intent (HITL Intercept)
             explicit_ds_match = re.search(r"\b([a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+)\b", message)
@@ -393,7 +318,7 @@ class AgentOrchestrator:
 
             if target_pdf_urls:
                 yield f"data: {ThoughtEvent(content='Reading research paper PDFs...').model_dump_json()}\n\n"
-                pdf_tasks = [asyncio.to_thread(extract_paper_insights, pdf_url=u, focus_query=clean_keywords) for u in target_pdf_urls]
+                pdf_tasks = [asyncio.to_thread(_default_discovery_service.extract_pdf, pdf_url=u, focus_query=clean_keywords) for u in target_pdf_urls]
                 pdf_results = await asyncio.gather(*pdf_tasks, return_exceptions=True)
                 for res in pdf_results:
                     if isinstance(res, dict) and res.get("excerpts"):

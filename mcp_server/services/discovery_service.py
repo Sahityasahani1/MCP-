@@ -29,6 +29,10 @@ from tools.discovery_models import QueryPlan, SearchEnvelope, SearchSourceStatus
 from tools.query_planner import plan_query
 
 
+from tools.paper_ranker import rank_papers
+from tools.dataset_ranker import rank_datasets
+
+
 class DiscoveryService:
     """Unified research, dataset, registry, and PDF discovery service with DI support."""
 
@@ -53,8 +57,8 @@ class DiscoveryService:
         self._pdf_extractor = pdf_extractor or extract_paper_insights
         self._dataset_inspector = dataset_inspector or inspect_dataset_unified
         self._planner = planner or plan_query
-        self._paper_ranker = paper_ranker
-        self._dataset_ranker = dataset_ranker
+        self._paper_ranker = paper_ranker or rank_papers
+        self._dataset_ranker = dataset_ranker or rank_datasets
 
     def build_plan(self, query: str) -> QueryPlan:
         return self._planner(query)
@@ -90,7 +94,7 @@ class DiscoveryService:
             sort_by=sort_by_oa,
             use_cache=use_cache,
             date_from=active_plan.date_from,
-            oa_only=bool(active_plan.constraints.get("require_oa_pdf", True)),
+            oa_only=bool(active_plan.constraints.get("require_oa_pdf", False)),
         )
 
         statuses = list(arxiv_env.sources) + list(oa_env.sources)
@@ -98,11 +102,19 @@ class DiscoveryService:
         degraded = bool(arxiv_env.degraded or oa_env.degraded)
 
         if self._paper_ranker is not None:
-            ranked = self._paper_ranker(
-                query_plan=active_plan,
-                source_lists=[oa_env.items, arxiv_env.items],
-                top_k=max_results,
-            )
+            try:
+                ranked = self._paper_ranker(
+                    query_plan=active_plan,
+                    source_lists=[oa_env.items, arxiv_env.items],
+                    top_k=max_results,
+                    use_cache=use_cache,
+                )
+            except TypeError:
+                ranked = self._paper_ranker(
+                    query_plan=active_plan,
+                    source_lists=[oa_env.items, arxiv_env.items],
+                    top_k=max_results,
+                )
         else:
             ranked = self._default_dedupe_papers(oa_env.items, arxiv_env.items)[:max_results]
 
@@ -172,20 +184,80 @@ class DiscoveryService:
             query=query,
         )
 
+    def plan_and_search(
+        self,
+        query: str,
+        max_results: int = 10,
+        use_cache: bool = True,
+    ) -> Dict[str, Any]:
+        """Synchronous full pipeline: plan -> papers & datasets discovery -> ranked envelopes."""
+        plan = self.build_plan(query)
+        clean_q = plan.clean_query or query
+        expanded_q = plan.expanded_query or clean_q
+
+        if plan.intent == "meta":
+            return {
+                "intent": "meta",
+                "clean_query": clean_q,
+                "expanded_query": expanded_q,
+                "plan": plan,
+                "papers": [],
+                "datasets": [],
+                "source_statuses": [],
+                "warnings": [],
+                "degraded": False,
+            }
+
+        include_papers = plan.intent in ("papers", "both", "compare", "pdf")
+        include_datasets = plan.intent in ("datasets", "both")
+
+        papers: List[Dict[str, Any]] = []
+        datasets: List[Dict[str, Any]] = []
+        statuses: List[Dict[str, Any]] = []
+        warnings: List[str] = []
+        degraded = False
+
+        if include_papers:
+            p_env = self.search_papers(query=query, plan=plan, max_results=max_results, use_cache=use_cache)
+            papers = list(p_env.items)[:max_results]
+            statuses.extend([s.model_dump() for s in p_env.sources])
+            warnings.extend(p_env.warnings)
+            degraded = degraded or p_env.degraded
+
+        if include_datasets:
+            d_env = self.search_datasets(query=query, plan=plan, max_results=max_results, use_cache=use_cache)
+            datasets = list(d_env.items)[:max_results]
+            statuses.extend([s.model_dump() for s in d_env.sources])
+            warnings.extend(d_env.warnings)
+            degraded = degraded or d_env.degraded
+
+        return {
+            "intent": plan.intent,
+            "clean_query": clean_q,
+            "expanded_query": expanded_q,
+            "plan": plan,
+            "papers": papers,
+            "datasets": datasets,
+            "source_statuses": statuses,
+            "warnings": list(dict.fromkeys(warnings)),
+            "degraded": degraded,
+        }
+
     async def discover_async(
         self,
         message: str,
         include_papers: bool = True,
         include_datasets: bool = True,
         use_cache: bool = True,
+        plan: Optional[QueryPlan] = None,
     ) -> Dict[str, Any]:
         """Concurrent orchestration helper called by FastAPI AgentOrchestrator."""
-        plan = self.build_plan(message)
+        active_plan = plan or self.build_plan(message)
         tasks: Dict[str, Any] = {}
         if include_papers:
-            tasks["papers"] = asyncio.to_thread(self.search_papers, message, plan, 20, use_cache)
+            tasks["papers"] = asyncio.to_thread(self.search_papers, message, active_plan, 20, use_cache)
         if include_datasets:
-            tasks["datasets"] = asyncio.to_thread(self.search_datasets, message, plan, 10, use_cache)
+            tasks["datasets"] = asyncio.to_thread(self.search_datasets, message, active_plan, 10, use_cache)
 
         gathered = await asyncio.gather(*tasks.values(), return_exceptions=True) if tasks else []
         results_map = dict(zip(tasks.keys(), gathered))

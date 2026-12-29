@@ -82,6 +82,16 @@ def dedupe_datasets(candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return list(merged.values())
 
 
+_NON_DOMAIN_DATASET_TOKENS = {
+    "csv", "parquet", "json", "jsonl", "arff", "tsv", "xlsx", "tabular",
+    "classification", "regression", "forecasting", "time", "series", "timeseries",
+    "synthetic", "public", "metrics", "benchmark", "benchmarks", "dataset", "datasets",
+    "data", "download", "clean", "openml", "uci", "kaggle", "huggingface", "zenodo",
+    "datagov", "404", "model", "models", "predict", "prediction", "test", "find",
+    "under", "mb", "using", "multi", "horizon", "why", "outperform", "outperforms", "vs",
+}
+
+
 def _score_word_boundary_topic_match(query_plan: QueryPlan, item: Dict[str, Any]) -> float:
     """Strict token-boundary match preventing false substring collisions ('house' != 'warehouse')."""
     corpus_str = " ".join([
@@ -94,17 +104,24 @@ def _score_word_boundary_topic_match(query_plan: QueryPlan, item: Dict[str, Any]
     if not corpus_tokens:
         return 0.0
 
-    query_toks = [t for t in _word_tokens(query_plan.clean_query) if len(t) > 1]
-    if not query_toks:
-        query_toks = [t for t in _word_tokens(query_plan.expanded_query) if len(t) > 1]
+    raw_toks = [t for t in _word_tokens(query_plan.clean_query) if len(t) > 1]
+    if not raw_toks:
+        raw_toks = [t for t in _word_tokens(query_plan.expanded_query) if len(t) > 1]
+    domain_toks = [t for t in raw_toks if t not in _NON_DOMAIN_DATASET_TOKENS]
+    query_toks = domain_toks or raw_toks
 
     if not query_toks and not query_plan.concepts:
         return 0.0
 
+    domain_concepts = [
+        c for c in query_plan.concepts
+        if _WORD_STEMS.get(c.term.lower(), c.term.lower()) not in _NON_DOMAIN_DATASET_TOKENS
+    ]
+    active_concepts = domain_concepts or query_plan.concepts
+
     concept_hits = 0.0
-    total_units = max(1, len(query_plan.concepts) or len(query_toks))
-    if query_plan.concepts:
-        for c in query_plan.concepts:
+    if active_concepts:
+        for c in active_concepts:
             c_toks = set(_word_tokens(c.term))
             syn_tok_sets = [set(_word_tokens(s)) for s in (c.synonyms or [])]
             if c_toks and c_toks <= corpus_tokens:
@@ -113,7 +130,7 @@ def _score_word_boundary_topic_match(query_plan: QueryPlan, item: Dict[str, Any]
                 concept_hits += 0.65
             elif any(st and st <= corpus_tokens for st in syn_tok_sets):
                 concept_hits += 0.75
-        base_match = min(1.0, concept_hits / max(1, len(query_plan.concepts)))
+        base_match = min(1.0, concept_hits / max(1, len(active_concepts)))
     else:
         matched = sum(1 for t in query_toks if t in corpus_tokens)
         base_match = matched / max(1, len(query_toks))
@@ -169,10 +186,13 @@ def rank_datasets(
     pref_fmt = str(query_plan.constraints.get("preferred_format") or "").upper()
     pref_sources = {s.lower() for s in (query_plan.constraints.get("preferred_sources") or [])}
     explicit_id = str(query_plan.constraints.get("explicit_dataset_id") or "").lower()
+    kept: List[Dict[str, Any]] = []
 
     for d in deduped:
         did = str(d.get("dataset_id") or "").lower()
         topic = _score_word_boundary_topic_match(query_plan, d)
+        if topic <= 0.0 and not (explicit_id and did == explicit_id):
+            continue
         task_mod = _score_task_modality_fit(query_plan, d)
 
         usability = float(d.get("quality_proxy") or d.get("usability_score") or 0.75)
@@ -233,8 +253,9 @@ def rank_datasets(
 
         d["relevance_score"] = score
         d["ranking_reasons"] = reasons
+        kept.append(d)
 
-    deduped.sort(
+    kept.sort(
         key=lambda x: (
             x.get("relevance_score", 0.0),
             x.get("quality_proxy") or x.get("usability_score") or 0.0,
@@ -242,4 +263,4 @@ def rank_datasets(
         ),
         reverse=True,
     )
-    return deduped[: max(1, min(top_k, 15))]
+    return kept[: max(1, min(top_k, 15))]
