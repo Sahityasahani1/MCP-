@@ -1,16 +1,18 @@
 """OpenAlex Academic Literature Discovery Tool [P1.1 / P2.1].
 
 Fetches verified peer-reviewed research papers across 250M+ works via OpenAlex REST API.
-Never silently substitutes benchmark catalogs in normal mode: errors return explicit
-error/degraded status (not cached under live keys), empty results return zero_results.
-Fallback catalog is used ONLY when DEMO_MODE=true and upstream fails.
+Supports explicit field selection (incl. relevance_score), article/date/topic filters,
+429/5xx exponential backoff retries with jitter, strict OA PDF vs landing-page separation,
+and namespace-isolated TTL caching.
 """
 
 from __future__ import annotations
 
 import json
+import random
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional
@@ -18,6 +20,25 @@ from typing import Any, Dict, List, Optional
 from .cache import global_cache, normalize_query_text
 from .discovery_config import get_discovery_config
 from .discovery_models import SearchEnvelope, SearchSourceStatus
+
+OPENALEX_SELECT_FIELDS = ",".join([
+    "id",
+    "title",
+    "display_name",
+    "publication_date",
+    "publication_year",
+    "cited_by_count",
+    "relevance_score",
+    "doi",
+    "type",
+    "primary_topic",
+    "concepts",
+    "authorships",
+    "open_access",
+    "best_oa_location",
+    "primary_location",
+    "abstract_inverted_index",
+])
 
 OPENALEX_BENCHMARK_CATALOG = [
     {
@@ -32,6 +53,7 @@ OPENALEX_BENCHMARK_CATALOG = [
         "categories": ["Graph Neural Networks", "Fraud Detection", "Data Mining"],
         "source": "OpenAlex",
         "has_oa_pdf": True,
+        "oa_pdf_available": True,
         "is_fallback": True,
     },
     {
@@ -46,6 +68,7 @@ OPENALEX_BENCHMARK_CATALOG = [
         "categories": ["Graph Representation Learning", "Financial Fraud", "Anomaly Detection"],
         "source": "OpenAlex",
         "has_oa_pdf": True,
+        "oa_pdf_available": True,
         "is_fallback": True,
     },
     {
@@ -60,6 +83,7 @@ OPENALEX_BENCHMARK_CATALOG = [
         "categories": ["Financial Technology", "Graph Neural Networks", "Survey"],
         "source": "OpenAlex",
         "has_oa_pdf": True,
+        "oa_pdf_available": True,
         "is_fallback": True,
     },
     {
@@ -74,6 +98,7 @@ OPENALEX_BENCHMARK_CATALOG = [
         "categories": ["Graph Convolutional Networks", "Semi-Supervised Learning", "Deep Learning"],
         "source": "OpenAlex",
         "has_oa_pdf": True,
+        "oa_pdf_available": True,
         "is_fallback": True,
     },
 ]
@@ -101,6 +126,13 @@ def _reconstruct_abstract(inv_index: Optional[Dict[str, List[int]]]) -> str:
         return ""
 
 
+def _is_likely_pdf_url(url: Optional[str]) -> bool:
+    if not url:
+        return False
+    low = url.lower()
+    return ".pdf" in low or "pdf=render" in low or "/pdf/" in low
+
+
 def _parse_openalex_work(w: Dict[str, Any], idx: int) -> Dict[str, Any]:
     work_id = w.get("id", "").split("/")[-1] if w.get("id") else f"OA_{idx + 1}"
     title = _clean_text(w.get("title") or w.get("display_name") or "Untitled Publication")
@@ -115,15 +147,28 @@ def _parse_openalex_work(w: Dict[str, Any], idx: int) -> Dict[str, Any]:
     doi = w.get("doi") or ""
 
     oa_info = w.get("open_access", {}) or {}
-    best_loc = w.get("best_oa_location") or w.get("primary_location") or {}
-    oa_pdf_url = best_loc.get("pdf_url") or oa_info.get("oa_url")
-    has_oa_pdf = bool(oa_pdf_url)
-    pdf_url = oa_pdf_url or best_loc.get("landing_page_url") or doi
+    best_loc = w.get("best_oa_location") or {}
+    primary_loc = w.get("primary_location") or {}
 
-    if pdf_url and pdf_url.startswith("http://"):
-        pdf_url = "https://" + pdf_url[7:]
-    if not pdf_url:
-        pdf_url = doi or f"https://openalex.org/works/{work_id}"
+    candidate_pdf = best_loc.get("pdf_url") or primary_loc.get("pdf_url")
+    if not candidate_pdf and _is_likely_pdf_url(oa_info.get("oa_url")):
+        candidate_pdf = oa_info.get("oa_url")
+
+    landing_url = (
+        best_loc.get("landing_page_url")
+        or primary_loc.get("landing_page_url")
+        or doi
+        or f"https://openalex.org/works/{work_id}"
+    )
+
+    if candidate_pdf and candidate_pdf.startswith("http://"):
+        candidate_pdf = "https://" + candidate_pdf[7:]
+    if landing_url and landing_url.startswith("http://"):
+        landing_url = "https://" + landing_url[7:]
+
+    has_oa_pdf = bool(candidate_pdf)
+    # Never label an HTML paywall/landing page as a verified PDF URL
+    pdf_url = candidate_pdf or ""
 
     abstract_raw = _reconstruct_abstract(w.get("abstract_inverted_index"))
     if abstract_raw:
@@ -153,16 +198,37 @@ def _parse_openalex_work(w: Dict[str, Any], idx: int) -> Dict[str, Any]:
         "published": pub_date,
         "summary": summary[:600] + ("..." if len(summary) > 600 else ""),
         "pdf_url": pdf_url,
+        "landing_url": landing_url,
         "doi": doi,
         "arxiv_id": arxiv_id,
         "citation_count": citation_count,
         "categories": concepts,
         "source": "OpenAlex",
         "has_oa_pdf": has_oa_pdf,
+        "oa_pdf_available": has_oa_pdf,
         "provenance": ["OpenAlex"],
         "is_fallback": False,
         "upstream_relevance": float(w.get("relevance_score") or 0.0),
     }
+
+
+def build_openalex_filter(
+    oa_only: bool = True,
+    article_only: bool = True,
+    date_from: Optional[str] = None,
+    topic_id: Optional[str] = None,
+) -> str:
+    """Constructs OpenAlex filter parameter cleanly from search constraints."""
+    clauses: List[str] = []
+    if oa_only:
+        clauses.append("has_oa_accepted_or_published_version:true")
+    if article_only:
+        clauses.append("type:article")
+    if date_from and re.match(r"^\d{4}-\d{2}-\d{2}$", date_from):
+        clauses.append(f"from_publication_date:{date_from}")
+    if topic_id and re.match(r"^[A-Za-z0-9_]+$", topic_id):
+        clauses.append(f"primary_topic.id:{topic_id}")
+    return ",".join(clauses)
 
 
 def search_openalex_papers_envelope(
@@ -170,8 +236,12 @@ def search_openalex_papers_envelope(
     max_results: int = 5,
     sort_by: str = "relevance",
     use_cache: bool = True,
+    date_from: Optional[str] = None,
+    topic_id: Optional[str] = None,
+    oa_only: bool = True,
+    article_only: bool = True,
 ) -> SearchEnvelope:
-    """Searches OpenAlex and returns SearchEnvelope without silent off-topic catalog fallback."""
+    """Searches OpenAlex with explicit select, filters, jittered retries, and SearchEnvelope status."""
     cfg = get_discovery_config()
     if not cfg.ENABLE_OPENALEX_CONNECTOR:
         return SearchEnvelope(
@@ -189,11 +259,22 @@ def search_openalex_papers_envelope(
         )
 
     max_results = max(1, min(max_results, 25))
-    cache_params = {"query": clean_query, "max_results": max_results, "sort_by": sort_by}
+    filter_expr = build_openalex_filter(
+        oa_only=oa_only,
+        article_only=article_only,
+        date_from=date_from,
+        topic_id=topic_id,
+    )
+    cache_params = {
+        "query": clean_query,
+        "max_results": max_results,
+        "sort_by": sort_by,
+        "filter": filter_expr,
+    }
     t0 = time.perf_counter()
 
     if use_cache:
-        cached_live, _meta = global_cache.get_with_meta("openalex_search", cache_params, namespace="live")
+        cached_live, _ = global_cache.get_with_meta("openalex_search", cache_params, namespace="live")
         if cached_live is not None:
             return SearchEnvelope(
                 items=cached_live,
@@ -228,7 +309,8 @@ def search_openalex_papers_envelope(
     sort_param = "cited_by_count:desc" if sort_by == "cited_by_count" else "relevance_score:desc"
     params = {
         "search": clean_query,
-        "filter": "has_oa_accepted_or_published_version:true",
+        "filter": filter_expr,
+        "select": OPENALEX_SELECT_FIELDS,
         "per-page": max_results,
         "sort": sort_param,
         "mailto": "amra.research.ai@gmail.com",
@@ -239,14 +321,31 @@ def search_openalex_papers_envelope(
         "Accept": "application/json",
     }
 
-    try:
-        req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=cfg.SEARCH_TIMEOUT_SECONDS) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-            raw_works = payload.get("results", []) or []
-            results = [_parse_openalex_work(w, i) for i, w in enumerate(raw_works)]
+    last_exc: Optional[Exception] = None
+    payload: Optional[Dict[str, Any]] = None
 
-        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    for attempt in range(cfg.SEARCH_RETRY_ATTEMPTS):
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=cfg.SEARCH_TIMEOUT_SECONDS) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as http_err:
+            last_exc = http_err
+            if http_err.code not in (429, 500, 502, 503, 504) or attempt >= cfg.SEARCH_RETRY_ATTEMPTS - 1:
+                break
+        except Exception as exc:
+            last_exc = exc
+            if attempt >= cfg.SEARCH_RETRY_ATTEMPTS - 1:
+                break
+        delay = min(4.0, (0.3 * (2 ** attempt)) + random.uniform(0.0, 0.2))
+        time.sleep(delay)
+
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    if payload is not None:
+        raw_works = payload.get("results", []) or []
+        results = [_parse_openalex_work(w, i) for i, w in enumerate(raw_works)]
         if not results:
             if use_cache:
                 global_cache.set_for_status("openalex_search", cache_params, [], source_status="zero_results")
@@ -279,50 +378,48 @@ def search_openalex_papers_envelope(
             query=query,
         )
 
-    except Exception as exc:
-        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        if cfg.DEMO_MODE:
-            q_tokens = clean_query.lower().split()
-            matched = [
-                {**cat, "is_fallback": True}
-                for cat in OPENALEX_BENCHMARK_CATALOG
-                if any(t in cat["title"].lower() or any(t in c.lower() for c in cat["categories"]) for t in q_tokens)
-            ]
-            demo_items = matched[:max_results]
-            if use_cache and demo_items:
-                global_cache.set_for_status("openalex_search", cache_params, demo_items, source_status="degraded")
-            return SearchEnvelope(
-                items=demo_items,
-                sources=[
-                    SearchSourceStatus(
-                        source="OpenAlex",
-                        status="degraded" if demo_items else "zero_results",
-                        message=f"OpenAlex unavailable; serving demo catalog ({str(exc)[:80]}).",
-                        latency_ms=latency_ms,
-                        result_count=len(demo_items),
-                        is_demo=bool(demo_items),
-                    )
-                ],
-                degraded=True,
-                warnings=["OpenAlex live search unavailable; demo catalog samples shown because DEMO_MODE=true."],
-                query=query,
-            )
-
+    if cfg.DEMO_MODE:
+        q_tokens = clean_query.lower().split()
+        matched = [
+            {**cat, "is_fallback": True}
+            for cat in OPENALEX_BENCHMARK_CATALOG
+            if any(t in cat["title"].lower() or any(t in c.lower() for c in cat["categories"]) for t in q_tokens)
+        ]
+        demo_items = matched[:max_results]
+        if use_cache and demo_items:
+            global_cache.set_for_status("openalex_search", cache_params, demo_items, source_status="degraded")
         return SearchEnvelope(
-            items=[],
+            items=demo_items,
             sources=[
                 SearchSourceStatus(
                     source="OpenAlex",
-                    status="error",
-                    message=f"OpenAlex search failed: {str(exc)[:120]}",
+                    status="degraded" if demo_items else "zero_results",
+                    message=f"OpenAlex unavailable; serving demo catalog ({str(last_exc)[:80]}).",
                     latency_ms=latency_ms,
-                    result_count=0,
+                    result_count=len(demo_items),
+                    is_demo=bool(demo_items),
                 )
             ],
             degraded=True,
-            warnings=["OpenAlex live search failed; no fallback papers substituted."],
+            warnings=["OpenAlex live search unavailable; demo catalog samples shown because DEMO_MODE=true."],
             query=query,
         )
+
+    return SearchEnvelope(
+        items=[],
+        sources=[
+            SearchSourceStatus(
+                source="OpenAlex",
+                status="error",
+                message=f"OpenAlex search failed: {str(last_exc)[:120]}",
+                latency_ms=latency_ms,
+                result_count=0,
+            )
+        ],
+        degraded=True,
+        warnings=["OpenAlex live search failed; no fallback papers substituted."],
+        query=query,
+    )
 
 
 def search_openalex_papers(
