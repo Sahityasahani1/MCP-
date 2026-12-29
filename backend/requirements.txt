@@ -10,6 +10,9 @@ httpx>=0.27.0
 PyJWT>=2.8.0
 
 # Distributed Queue, Cache, Postgres & Cloudflare R2 Storage
+sqlalchemy>=2.0.0
+psycopg2-binary>=2.9.0
+cryptography>=42.0.0
 redis>=5.0.0
 arq>=0.26.0
 asyncpg>=0.29.0

@@ -105,3 +105,11 @@ class WorkerSettings:
     functions = [arq_pipeline_task]
     job_timeout = 120
     max_jobs = 4
+
+    try:
+        from arq.connections import RedisSettings
+        from .config import settings
+        if settings.REDIS_URL:
+            redis_settings = RedisSettings.from_dsn(settings.REDIS_URL)
+    except Exception:
+        pass
