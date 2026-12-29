@@ -119,3 +119,16 @@ def test_rejects_wrong_content_type_and_oversize_and_extracts_fixture(isolated_q
                 assert res["pages_scanned"] == 3
                 assert res["excerpts"]
                 assert any("similarity" in ex.lower() or "focal" in ex.lower() for ex in res["excerpts"])
+                assert isolated_query_cache.get("pdf_url_status", {"url": "https://arxiv.org/pdf/2008.08692.pdf"}, namespace="pdf")["verified"] is True
+
+
+def test_expanded_oa_allowlist_permits_verified_academic_repositories():
+    for url in (
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC1234567/pdf/main.pdf",
+        "https://openreview.net/pdf?id=abc123",
+        "https://link.springer.com/content/pdf/10.1007/s00521-024-0001.pdf",
+        "https://www.mdpi.com/2076-3417/14/1/10/pdf",
+        "https://www.nature.com/articles/s41586-024-00001-0.pdf",
+        "https://aclanthology.org/2024.acl-long.1.pdf",
+    ):
+        assert pdf_mod.validate_academic_pdf_url(url, resolve_dns=False) == url
