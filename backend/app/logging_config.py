@@ -43,3 +43,12 @@ def configure_logging(environment: str = "development") -> None:
 
 def get_logger(name: str) -> logging.Logger:
     return logging.getLogger(f"amra.{name}")
+
+
+_PII_TELEMETRY_KEYS = {"query", "raw_query", "message", "prompt", "email", "token", "api_key"}
+
+
+def log_discovery_telemetry(telemetry: dict) -> None:
+    """Logs non-PII discovery metrics as structured single-line JSON for monitoring [P5.4]."""
+    safe_payload = {k: v for k, v in (telemetry or {}).items() if str(k).lower() not in _PII_TELEMETRY_KEYS}
+    get_logger("discovery").info("discovery_telemetry %s", json.dumps(safe_payload, default=str))

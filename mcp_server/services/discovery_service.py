@@ -15,6 +15,9 @@ Migration Path to Out-of-Process MCP Transport:
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+import logging
 import re
 from typing import Any, Callable, Dict, List, Optional
 
@@ -25,7 +28,8 @@ from tools.hf_dataset_tool import find_huggingface_datasets_envelope
 from tools.pdf_reader_tool import extract_paper_insights
 from tools.dataset_inspector import inspect_dataset_unified
 from tools.connectors import build_default_connector_registry, ConnectorRegistry
-from tools.discovery_models import QueryPlan, SearchEnvelope, SearchSourceStatus
+from tools.cache import normalize_query_text
+from tools.discovery_models import DiscoveryTelemetry, QueryPlan, SearchEnvelope, SearchSourceStatus
 from tools.query_planner import plan_query
 
 
@@ -232,6 +236,7 @@ class DiscoveryService:
             warnings.extend(d_env.warnings)
             degraded = degraded or d_env.degraded
 
+        telemetry = self._emit_telemetry(query=query, statuses=statuses, papers=papers, datasets=datasets, degraded=degraded)
         return {
             "intent": plan.intent,
             "clean_query": clean_q,
@@ -242,6 +247,7 @@ class DiscoveryService:
             "source_statuses": statuses,
             "warnings": list(dict.fromkeys(warnings)),
             "degraded": degraded,
+            "telemetry": telemetry,
         }
 
     async def discover_async(
@@ -281,6 +287,7 @@ class DiscoveryService:
                 warnings.extend(env.warnings)
                 degraded = degraded or env.degraded
 
+        telemetry = self._emit_telemetry(query=message, statuses=statuses, papers=paper_items, datasets=dataset_items, degraded=degraded)
         return {
             "plan": plan,
             "papers": paper_items,
@@ -288,7 +295,35 @@ class DiscoveryService:
             "source_statuses": statuses,
             "warnings": list(dict.fromkeys(warnings)),
             "degraded": degraded,
+            "telemetry": telemetry,
         }
+
+    @staticmethod
+    def _emit_telemetry(
+        query: str,
+        statuses: List[Dict[str, Any]],
+        papers: List[Dict[str, Any]],
+        datasets: List[Dict[str, Any]],
+        degraded: bool,
+    ) -> Dict[str, Any]:
+        """Builds PII-free structured DiscoveryTelemetry and logs single-line metrics [P5.4]."""
+        norm = normalize_query_text(query)
+        q_hash = hashlib.sha256(norm.encode("utf-8")).hexdigest()[:12] if norm else "empty0"
+        tel = DiscoveryTelemetry(
+            query_hash=q_hash,
+            source_latencies_ms={str(s.get("source")): float(s.get("latency_ms") or 0.0) for s in statuses if s.get("source")},
+            source_statuses={str(s.get("source")): str(s.get("status") or "unknown") for s in statuses if s.get("source")},
+            cache_hits=sum(1 for s in statuses if s.get("cached")),
+            cache_misses=sum(1 for s in statuses if not s.get("cached") and s.get("status") != "skipped"),
+            candidate_counts={str(s.get("source")): int(s.get("result_count") or 0) for s in statuses if s.get("source")},
+            returned_counts={"papers": len(papers), "datasets": len(datasets)},
+            degraded=degraded,
+            top_paper_source=papers[0].get("source") if papers else None,
+            top_dataset_source=datasets[0].get("source") if datasets else None,
+        )
+        payload = tel.model_dump()
+        logging.getLogger("amra.discovery").info("discovery_telemetry %s", json.dumps(payload, default=str))
+        return payload
 
     def inspect_dataset(self, dataset_id: str, source: Optional[str] = None, user_id: Optional[str] = None) -> Dict[str, Any]:
         return self._dataset_inspector(dataset_id=dataset_id, source=source, user_id=user_id)
