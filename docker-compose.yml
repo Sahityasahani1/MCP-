@@ -98,7 +98,7 @@ services:
       - CLOUDFLARE_DOMAIN=${CLOUDFLARE_DOMAIN:-amra.ai}
     volumes:
       - ./data/raw:/app/data/raw
-      - ./data/sessions:/app/data/sessions
+      - amra_sessions:/app/data/sessions
       - amra_cache:/app/data/cache
       - ./processed_data:/app/processed_data
     extra_hosts:
@@ -142,7 +142,7 @@ services:
       - PIPELINE_JOB_TIMEOUT_SECONDS=${PIPELINE_JOB_TIMEOUT_SECONDS:-60.0}
     volumes:
       - ./data/raw:/app/data/raw
-      - ./data/sessions:/app/data/sessions
+      - amra_sessions:/app/data/sessions
       - ./processed_data:/app/processed_data
     mem_limit: 2g
     cpus: "2.0"
@@ -175,3 +175,4 @@ services:
 
 volumes:
   amra_cache:
+  amra_sessions:

@@ -233,6 +233,7 @@ docker compose up -d --build
 ```
 - Put Caddy/Nginx or Cloudflare Tunnel in front of ports 3000/8000 for TLS; do not expose Redis (internal-only in Compose).
 - Leave `NEXT_PUBLIC_API_URL` empty for same-origin `/api/*` proxying through the frontend container, or set it to your public API origin and add the frontend origin to `CORS_ALLOWED_ORIGINS`.
+- SQLite WAL databases live on named Docker volumes (`amra_sessions` for `amra_users.db`, `amra_cache` for the query cache) rather than host bind mounts; this preserves POSIX locking and avoids corruption on Windows/OneDrive bind mounts. Raw datasets and processed artifacts remain bind-mounted at `./data/raw` and `./processed_data`.
 - Smoke-check `/api/health`, `/api/health/ready`, login, a literature/dataset search, and one HITL approval pipeline.
 
 > **Cloudflare Pages note:** Direct `wrangler pages deploy .next` deployment is not supported for this Next.js app because it relies on server rewrites and a separate FastAPI backend. Use Docker Compose + reverse proxy, or add an OpenNext/`@cloudflare/next-on-pages` adapter. Cloudflare can still front the deployment as CDN/DNS, and `public/_headers` + `public/_routes.json` remain available.

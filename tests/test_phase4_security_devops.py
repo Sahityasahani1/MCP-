@@ -206,7 +206,17 @@ def test_docker_and_ci_configuration():
     frontend_args = "\n".join(str(x) for x in services["frontend"].get("build", {}).get("args", []))
     assert "NEXT_PUBLIC_API_URL=" in frontend_args, "frontend build must accept NEXT_PUBLIC_API_URL arg"
     assert "API_PROXY_TARGET=http://backend:8000" in frontend_args, "frontend build must bake Compose backend proxy target"
-    print(" -> docker-compose.yml syntax, healthchecks, Redis isolation & env passthrough verified.")
+
+    # SQLite WAL must live on a container-native named volume, not a Windows/OneDrive bind mount
+    declared_volumes = compose_cfg.get("volumes") or {}
+    assert "amra_sessions" in declared_volumes, "docker-compose.yml must declare amra_sessions volume"
+    for svc in ("backend", "pipeline-worker"):
+        mounts = [str(v) for v in services[svc].get("volumes", [])]
+        assert "amra_sessions:/app/data/sessions" in mounts, f"{svc} must mount named amra_sessions volume"
+        assert not any("./data/sessions:/app/data/sessions" in m for m in mounts), (
+            f"{svc} must not bind-mount SQLite WAL state from the host filesystem"
+        )
+    print(" -> docker-compose.yml syntax, healthchecks, Redis isolation, named SQLite volume & env passthrough verified.")
 
     # Check Dockerfiles
     docker_backend = PROJECT_ROOT / "Dockerfile.backend"
