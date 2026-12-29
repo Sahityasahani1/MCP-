@@ -70,8 +70,10 @@ GENERIC_SEARCH_STOPWORDS = {
     "same", "so", "than", "too", "very", "just", "now", "please", "explain",
     "compare", "methodology", "loss", "function", "paper", "papers", "dataset",
     "datasets", "data", "benchmark", "benchmarks", "clean", "cleaned",
-    "cleaning", "recent", "source", "find", "search", "verified", "matching",
-    "locate", "train", "baseline", "model", "models", "using", "based", "vs",
+    "cleaning", "recent", "source", "sourced", "find", "search", "verified",
+    "matching", "locate", "train", "baseline", "model", "models", "using",
+    "based", "vs", "high", "citation", "citations", "high-citation", "top",
+    "best", "good", "predict", "predicting", "prediction", "available",
 }
 
 SHORT_DOMAIN_TOKENS = {"rl", "cv", "ai", "ml", "qa", "oa", "hf", "3d"}

@@ -118,7 +118,15 @@ def test_br04_latency_sla():
 
 def test_br05_security_and_sandboxing():
     print("\n[BENCHMARK BR-05] Testing Path Isolation & Sandboxing...")
-    dl_info = download_kaggle_dataset("mlg-ulb/creditcardfraud", target_dir="./data/raw")
+    prev_demo = os.environ.get("DEMO_MODE")
+    os.environ["DEMO_MODE"] = "true"
+    try:
+        dl_info = download_kaggle_dataset("mlg-ulb/creditcardfraud", target_dir="./data/raw")
+    finally:
+        if prev_demo is None:
+            os.environ.pop("DEMO_MODE", None)
+        else:
+            os.environ["DEMO_MODE"] = prev_demo
     local_path = Path(dl_info["local_path"]).resolve()
     raw_root = (PROJECT_ROOT / "data" / "raw").resolve()
 
@@ -137,8 +145,16 @@ def test_br06_health_score_and_parquet():
     score_dirty = calculate_data_health_score(100, 10, 100, 20, 10)
     assert 0.0 <= score_dirty < 100.0, f"Dirty score {score_dirty} out of bounds"
 
-    # End-to-end pipeline run
-    pipeline_res_raw = trigger_data_pipeline("mlg-ulb/creditcardfraud")
+    # End-to-end pipeline run (explicit demo catalog mode for repeatable offline benchmark)
+    prev_demo = os.environ.get("DEMO_MODE")
+    os.environ["DEMO_MODE"] = "true"
+    try:
+        pipeline_res_raw = trigger_data_pipeline("mlg-ulb/creditcardfraud")
+    finally:
+        if prev_demo is None:
+            os.environ.pop("DEMO_MODE", None)
+        else:
+            os.environ["DEMO_MODE"] = prev_demo
     res = json.loads(pipeline_res_raw)
 
     score_before = res["stats_before"]["health_score"]

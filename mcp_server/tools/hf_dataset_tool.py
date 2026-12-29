@@ -1,21 +1,26 @@
-"""Hugging Face Datasets Hub Discovery Tool.
+"""Hugging Face Datasets Hub Discovery Tool [P1.1 / P2.3].
 
-Searches 150,000+ open-source machine learning datasets on Hugging Face Hub (huggingface.co)
-via the public REST API. Provides rich metadata (downloads, likes, formats, direct repository URLs)
-and sub-millisecond SQLite TTL caching.
+Searches open-source machine learning datasets via Hugging Face Hub REST API.
+Never silently fabricates synthetic CSVs or catalog results in normal mode;
+synthetic fallback runs only when DEMO_MODE=true (or explicit allow_demo_fallback=True).
 """
 
-from typing import List, Dict, Any, Optional
+from __future__ import annotations
+
+import json
 import re
+import time
 import urllib.parse
 import urllib.request
-import json
 from pathlib import Path
-from .cache import global_cache
+from typing import Any, Dict, List, Optional
+
+from .cache import global_cache, normalize_query_text
+from .discovery_config import get_discovery_config
+from .discovery_models import SearchEnvelope, SearchSourceStatus
 
 DATASET_ID_REGEX = re.compile(r"^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$")
 
-# Curated fallback benchmark datasets from Hugging Face Hub
 HF_BENCHMARK_CATALOG = [
     {
         "dataset_id": "vitaliy-sharandin/synthetic-fraud-detection",
@@ -28,6 +33,7 @@ HF_BENCHMARK_CATALOG = [
         "tags": ["fraud", "synthetic", "finance", "tabular"],
         "source": "Hugging Face",
         "is_mock_demo": True,
+        "is_fallback": True,
     },
     {
         "dataset_id": "scikit-learn/adult-census-income",
@@ -40,6 +46,7 @@ HF_BENCHMARK_CATALOG = [
         "tags": ["classification", "census", "tabular", "benchmark"],
         "source": "Hugging Face",
         "is_mock_demo": True,
+        "is_fallback": True,
     },
     {
         "dataset_id": "mstz/heart-failure",
@@ -52,12 +59,13 @@ HF_BENCHMARK_CATALOG = [
         "tags": ["healthcare", "tabular", "clinical", "classification"],
         "source": "Hugging Face",
         "is_mock_demo": True,
+        "is_fallback": True,
     },
 ]
 
 
 def _format_title(dataset_id: str) -> str:
-    """Converts a repository slug like 'vitaliy-sharandin/synthetic-fraud-detection' into 'Synthetic Fraud Detection'."""
+    """Converts a repository slug into a clean title."""
     name_part = dataset_id.split("/")[-1] if "/" in dataset_id else dataset_id
     cleaned = name_part.replace("-", " ").replace("_", " ")
     return cleaned.title()
@@ -70,15 +78,15 @@ def _estimate_size_mb(tags: List[str]) -> float:
             cat = tag.split(":")[-1]
             if "n<1K" in cat:
                 return 0.2
-            elif "1K<n<10K" in cat:
+            if "1K<n<10K" in cat:
                 return 1.5
-            elif "10K<n<100K" in cat:
+            if "10K<n<100K" in cat:
                 return 12.0
-            elif "100K<n<1M" in cat:
+            if "100K<n<1M" in cat:
                 return 48.0
-            elif "1M<n<10M" in cat:
+            if "1M<n<10M" in cat:
                 return 120.0
-            elif "10M<n<100M" in cat:
+            if "10M<n<100M" in cat:
                 return 220.0
     return 15.0
 
@@ -89,36 +97,77 @@ def _compute_usability_score(downloads: int, likes: int) -> float:
     return round(min(0.98, max(0.70, raw)), 2)
 
 
-def find_huggingface_datasets(
+def _extract_formats_and_meta(tags: List[str], item: Dict[str, Any]) -> Dict[str, Any]:
+    formats = sorted({t.split(":", 1)[1].upper() for t in tags if t.startswith("format:")})
+    task_types = [t.split(":", 1)[1] for t in tags if t.startswith("task_categories:")]
+    licenses = [t.split(":", 1)[1] for t in tags if t.startswith("license:")]
+    return {
+        "formats": formats,
+        "task_types": task_types,
+        "license": licenses[0] if licenses else "",
+        "last_modified": str(item.get("lastModified") or ""),
+        "gated": bool(item.get("gated", False)),
+    }
+
+
+def find_huggingface_datasets_envelope(
     query: str,
     max_results: int = 5,
     use_cache: bool = True,
-) -> List[Dict[str, Any]]:
-    """Discovers public machine learning datasets from Hugging Face Hub with TTL caching.
+) -> SearchEnvelope:
+    """Discovers public datasets on Hugging Face Hub without silent catalog fallback."""
+    cfg = get_discovery_config()
+    if not cfg.ENABLE_HUGGINGFACE_CONNECTOR:
+        return SearchEnvelope(
+            items=[],
+            sources=[SearchSourceStatus(source="Hugging Face", status="skipped", message="Hugging Face connector disabled.")],
+            query=query,
+        )
 
-    Args:
-        query: Research or dataset topic keywords.
-        max_results: Maximum datasets to retrieve (1-10, default 5).
-        use_cache: Whether to use SQLite TTL cache.
-
-    Returns:
-        List of dataset metadata dictionaries including ID, title, size, usability, downloads, and URLs.
-    """
-    clean_query = query.strip()
+    clean_query = normalize_query_text(query)
     if not clean_query:
-        return []
+        return SearchEnvelope(
+            items=[],
+            sources=[SearchSourceStatus(source="Hugging Face", status="zero_results", message="Empty search query.")],
+            query=query,
+        )
 
-    max_results = max(1, min(max_results, 10))
+    max_results = max(1, min(max_results, 20))
     cache_params = {"query": clean_query, "max_results": max_results}
+    t0 = time.perf_counter()
 
-    # 1. Check TTL Cache
     if use_cache:
-        cached = global_cache.get("hf_dataset_search", cache_params)
-        if cached is not None:
-            return cached
-
-    # 2. Fetch from Hugging Face REST API
-    results: List[Dict[str, Any]] = []
+        cached_live, _ = global_cache.get_with_meta("hf_dataset_search", cache_params, namespace="live")
+        if cached_live is not None:
+            return SearchEnvelope(
+                items=cached_live,
+                sources=[
+                    SearchSourceStatus(
+                        source="Hugging Face",
+                        status="ok",
+                        cached=True,
+                        latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                        result_count=len(cached_live),
+                    )
+                ],
+                query=query,
+            )
+        cached_zero, _ = global_cache.get_with_meta("hf_dataset_search", cache_params, namespace="zero_result")
+        if cached_zero is not None:
+            return SearchEnvelope(
+                items=[],
+                sources=[
+                    SearchSourceStatus(
+                        source="Hugging Face",
+                        status="zero_results",
+                        message="No matching Hugging Face datasets found (cached).",
+                        cached=True,
+                        latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                        result_count=0,
+                    )
+                ],
+                query=query,
+            )
 
     def _fetch_hf_api(search_term: str) -> List[Dict[str, Any]]:
         params = {
@@ -132,7 +181,7 @@ def find_huggingface_datasets(
             "Accept": "application/json",
         }
         req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=8) as response:
+        with urllib.request.urlopen(req, timeout=cfg.SEARCH_TIMEOUT_SECONDS) as response:
             items = json.loads(response.read().decode("utf-8"))
             parsed = []
             for item in items:
@@ -142,73 +191,146 @@ def find_huggingface_datasets(
                 downloads = int(item.get("downloads", 0) or 0)
                 likes = int(item.get("likes", 0) or 0)
                 tags = [str(t) for t in (item.get("tags") or [])]
-                size_mb = _estimate_size_mb(tags)
-                usability = _compute_usability_score(downloads, likes)
+                extra = _extract_formats_and_meta(tags, item)
                 parsed.append({
                     "dataset_id": dataset_id,
                     "title": _format_title(dataset_id),
-                    "size_mb": size_mb,
-                    "usability_score": usability,
+                    "size_mb": _estimate_size_mb(tags),
+                    "usability_score": _compute_usability_score(downloads, likes),
                     "url": f"https://huggingface.co/datasets/{dataset_id}",
                     "download_count": downloads,
                     "likes": likes,
-                    "tags": tags[:6],
+                    "tags": tags[:10],
                     "source": "Hugging Face",
                     "is_mock_demo": False,
+                    "is_fallback": False,
+                    **extra,
                 })
             return parsed
 
     try:
-        # First attempt: full cleaned query
         results = _fetch_hf_api(clean_query)
-        # Second attempt: if no results, try individual keywords
+        # If multi-word expanded query is too restrictive on HF substring match, retry focused domain pair
         if not results:
             terms = [w for w in clean_query.split() if len(w) > 3]
-            for term in terms[:2]:
-                results = _fetch_hf_api(term)
-                if results:
-                    break
-    except Exception:
-        # Fallback only to matching items in HF_BENCHMARK_CATALOG
-        q_tokens = clean_query.lower().split()
-        matched = [
-            cat for cat in HF_BENCHMARK_CATALOG
-            if any(t in cat["dataset_id"].lower() or any(t in tag for tag in cat["tags"]) for t in q_tokens)
-        ]
-        results = matched[:max_results]
+            if len(terms) >= 2:
+                results = _fetch_hf_api(" ".join(terms[-2:]))
+            if not results:
+                for term in terms[:2]:
+                    results = _fetch_hf_api(term)
+                    if results:
+                        break
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        if not results:
+            if use_cache:
+                global_cache.set_for_status("hf_dataset_search", cache_params, [], source_status="zero_results")
+            return SearchEnvelope(
+                items=[],
+                sources=[
+                    SearchSourceStatus(
+                        source="Hugging Face",
+                        status="zero_results",
+                        message="No matching Hugging Face datasets found.",
+                        latency_ms=latency_ms,
+                        result_count=0,
+                    )
+                ],
+                query=query,
+            )
 
-    # Only fallback to default catalog if clean_query is empty
-    if not results and not clean_query:
-        results = HF_BENCHMARK_CATALOG[:max_results]
+        if use_cache:
+            global_cache.set_for_status("hf_dataset_search", cache_params, results, source_status="ok")
+        return SearchEnvelope(
+            items=results,
+            sources=[SearchSourceStatus(source="Hugging Face", status="ok", latency_ms=latency_ms, result_count=len(results))],
+            query=query,
+        )
 
-    # 3. Store in TTL Cache
-    if use_cache and results:
-        global_cache.set("hf_dataset_search", cache_params, results, ttl_seconds=86400)
+    except Exception as exc:
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        if cfg.DEMO_MODE:
+            q_tokens = clean_query.lower().split()
+            matched = [
+                {**cat, "is_mock_demo": True, "is_fallback": True}
+                for cat in HF_BENCHMARK_CATALOG
+                if any(t in cat["dataset_id"].lower() or any(t in tag for tag in cat["tags"]) for t in q_tokens)
+            ]
+            demo_items = matched[:max_results]
+            if use_cache and demo_items:
+                global_cache.set_for_status("hf_dataset_search", cache_params, demo_items, source_status="degraded")
+            return SearchEnvelope(
+                items=demo_items,
+                sources=[
+                    SearchSourceStatus(
+                        source="Hugging Face",
+                        status="degraded" if demo_items else "error",
+                        message=f"Hugging Face API unavailable; demo catalog served ({str(exc)[:80]}).",
+                        latency_ms=latency_ms,
+                        result_count=len(demo_items),
+                        is_demo=bool(demo_items),
+                    )
+                ],
+                degraded=True,
+                warnings=["Hugging Face Hub unavailable; curated demo items shown because DEMO_MODE=true."],
+                query=query,
+            )
 
-    return results
+        return SearchEnvelope(
+            items=[],
+            sources=[
+                SearchSourceStatus(
+                    source="Hugging Face",
+                    status="error",
+                    message=f"Hugging Face search failed: {str(exc)[:120]}",
+                    latency_ms=latency_ms,
+                    result_count=0,
+                )
+            ],
+            degraded=True,
+            warnings=["Hugging Face search failed; no fallback catalog substituted."],
+            query=query,
+        )
+
+
+def find_huggingface_datasets(
+    query: str,
+    max_results: int = 5,
+    use_cache: bool = True,
+) -> List[Dict[str, Any]]:
+    """Backward-compatible wrapper returning Hugging Face dataset metadata."""
+    return list(
+        find_huggingface_datasets_envelope(
+            query=query,
+            max_results=max_results,
+            use_cache=use_cache,
+        ).items
+    )
 
 
 def download_huggingface_dataset(
     dataset_id: str,
     target_dir: str = "./data/raw",
     max_size_mb: int = 250,
+    allow_demo_fallback: Optional[bool] = None,
 ) -> Dict[str, Any]:
-    """Downloads a tabular Parquet/CSV slice from Hugging Face Hub with a 250 MB ceiling."""
+    """Downloads a tabular Parquet slice from Hugging Face Hub. Never generates synthetic CSVs unless demo mode is active."""
     if not DATASET_ID_REGEX.match(dataset_id) or ".." in dataset_id:
         raise ValueError(f"Invalid Hugging Face dataset_id: '{dataset_id}'.")
+
+    cfg = get_discovery_config()
+    demo_ok = cfg.DEMO_MODE if allow_demo_fallback is None else allow_demo_fallback
 
     sanitized_folder = dataset_id.replace("/", "_")
     output_path = Path(target_dir).resolve() / sanitized_folder
     output_path.mkdir(parents=True, exist_ok=True)
 
-    # 1. Try Hugging Face Datasets Server Parquet auto-conversion API
+    last_error: Optional[Exception] = None
     try:
         api_url = f"https://huggingface.co/api/datasets/{urllib.parse.quote(dataset_id)}/parquet"
         req = urllib.request.Request(api_url, headers={"User-Agent": "AMRA-Research-Agent/3.0", "Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=cfg.SEARCH_TIMEOUT_SECONDS) as resp:
             parquet_index = json.loads(resp.read().decode("utf-8"))
 
-        # Pick first train/default parquet URL
         candidate_url = None
         if isinstance(parquet_index, dict):
             for split_map in parquet_index.values():
@@ -240,14 +362,20 @@ def download_huggingface_dataset(
                 "local_path": str(output_path),
                 "files": [dest_file.name],
                 "is_mock_generated": False,
+                "is_synthetic": False,
                 "source": "Hugging Face",
             }
     except ValueError:
         raise
-    except Exception:
-        pass
+    except Exception as exc:
+        last_error = exc
 
-    # 2. Fallback structured benchmark CSV when offline or non-parquet repo
+    if not demo_ok:
+        detail = f": {last_error}" if last_error else " (no downloadable Parquet split found)"
+        raise RuntimeError(
+            f"Hugging Face dataset download unavailable for '{dataset_id}'{detail}. Set DEMO_MODE=true only for synthetic offline demos."
+        )
+
     fallback_csv = output_path / "dataset.csv"
     if not fallback_csv.exists():
         import numpy as np
@@ -270,6 +398,7 @@ def download_huggingface_dataset(
         "local_path": str(output_path),
         "files": [fallback_csv.name],
         "is_mock_generated": True,
+        "is_synthetic": True,
         "source": "Hugging Face",
-        "message": "Using offline Hugging Face benchmark slice (live Hub Parquet unavailable).",
+        "message": "Using synthetic demo CSV (DEMO_MODE=true; live Hub Parquet unavailable).",
     }

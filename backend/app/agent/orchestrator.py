@@ -16,10 +16,10 @@ MCP_DIR = Path(__file__).resolve().parent.parent.parent.parent / "mcp_server"
 if str(MCP_DIR) not in sys.path:
     sys.path.insert(0, str(MCP_DIR))
 
-from tools.arxiv_tool import search_academic_papers
-from tools.openalex_tool import search_openalex_papers
-from tools.kaggle_tool import find_kaggle_datasets
-from tools.hf_dataset_tool import find_huggingface_datasets
+from tools.arxiv_tool import search_academic_papers, search_academic_papers_envelope
+from tools.openalex_tool import search_openalex_papers, search_openalex_papers_envelope
+from tools.kaggle_tool import find_kaggle_datasets, find_kaggle_datasets_envelope
+from tools.hf_dataset_tool import find_huggingface_datasets, find_huggingface_datasets_envelope
 from tools.pdf_reader_tool import extract_paper_insights
 from tools.query_utils import (
     QUERY_ACRONYMS,
@@ -112,6 +112,8 @@ class AgentOrchestrator:
             expanded_q = _expand_search_query(clean_keywords)
             found_papers = []
             found_datasets = []
+            source_statuses: List[Dict[str, Any]] = []
+            source_warnings: List[str] = []
 
             # Check if this is a meta inquiry about AMRA itself (architecture, how it works, sample inputs, durability)
             is_meta_inquiry = any(
@@ -136,12 +138,26 @@ class AgentOrchestrator:
                 yield f"data: {ThoughtEvent(content='Searching academic literature...').model_dump_json()}\n\n"
                 yield f"data: {ToolStartEvent(tool='search_academic_papers', args={'query': clean_keywords, 'sources': ['arXiv', 'OpenAlex']}).model_dump_json()}\n\n"
 
-                arxiv_future = asyncio.to_thread(search_academic_papers, query=clean_keywords, max_results=3)
-                openalex_future = asyncio.to_thread(search_openalex_papers, query=expanded_q, max_results=3)
+                arxiv_future = asyncio.to_thread(search_academic_papers_envelope, query=clean_keywords, max_results=5)
+                openalex_future = asyncio.to_thread(search_openalex_papers_envelope, query=expanded_q, max_results=5)
 
                 results_pair = await asyncio.gather(arxiv_future, openalex_future, return_exceptions=True)
-                arxiv_papers = results_pair[0] if isinstance(results_pair[0], list) else []
-                openalex_papers = results_pair[1] if isinstance(results_pair[1], list) else []
+                arxiv_papers: List[Dict[str, Any]] = []
+                openalex_papers: List[Dict[str, Any]] = []
+
+                if isinstance(results_pair[0], Exception):
+                    source_warnings.append(f"arXiv search failed: {results_pair[0]}")
+                else:
+                    arxiv_papers = list(results_pair[0].items)
+                    source_statuses.extend([s.model_dump() for s in results_pair[0].sources])
+                    source_warnings.extend(results_pair[0].warnings)
+
+                if isinstance(results_pair[1], Exception):
+                    source_warnings.append(f"OpenAlex search failed: {results_pair[1]}")
+                else:
+                    openalex_papers = list(results_pair[1].items)
+                    source_statuses.extend([s.model_dump() for s in results_pair[1].sources])
+                    source_warnings.extend(results_pair[1].warnings)
 
                 for p in arxiv_papers:
                     p.setdefault("source", "arXiv")
@@ -173,12 +189,26 @@ class AgentOrchestrator:
                 yield f"data: {ThoughtEvent(content='Searching public datasets...').model_dump_json()}\n\n"
                 yield f"data: {ToolStartEvent(tool='find_kaggle_datasets', args={'query': clean_keywords, 'sources': ['Kaggle', 'Hugging Face']}).model_dump_json()}\n\n"
 
-                kaggle_future = asyncio.to_thread(find_kaggle_datasets, query=clean_keywords, max_results=2)
-                hf_future = asyncio.to_thread(find_huggingface_datasets, query=expanded_q, max_results=2)
+                kaggle_future = asyncio.to_thread(find_kaggle_datasets_envelope, query=clean_keywords, max_results=5)
+                hf_future = asyncio.to_thread(find_huggingface_datasets_envelope, query=expanded_q, max_results=5)
 
                 results_ds = await asyncio.gather(kaggle_future, hf_future, return_exceptions=True)
-                kaggle_ds = results_ds[0] if isinstance(results_ds[0], list) else []
-                hf_ds = results_ds[1] if isinstance(results_ds[1], list) else []
+                kaggle_ds: List[Dict[str, Any]] = []
+                hf_ds: List[Dict[str, Any]] = []
+
+                if isinstance(results_ds[0], Exception):
+                    source_warnings.append(f"Kaggle search failed: {results_ds[0]}")
+                else:
+                    kaggle_ds = list(results_ds[0].items)
+                    source_statuses.extend([s.model_dump() for s in results_ds[0].sources])
+                    source_warnings.extend(results_ds[0].warnings)
+
+                if isinstance(results_ds[1], Exception):
+                    source_warnings.append(f"Hugging Face search failed: {results_ds[1]}")
+                else:
+                    hf_ds = list(results_ds[1].items)
+                    source_statuses.extend([s.model_dump() for s in results_ds[1].sources])
+                    source_warnings.extend(results_ds[1].warnings)
 
                 for d in kaggle_ds:
                     d.setdefault("source", "Kaggle")
@@ -311,6 +341,8 @@ class AgentOrchestrator:
                     )
                 if target_ds:
                     grounded_notes.append(f"HITL Pipeline authorization proposed for dataset: {target_ds}")
+                if source_warnings:
+                    grounded_notes.append("Source Status Notes: " + "; ".join(dict.fromkeys(source_warnings)))
                 llm_messages = [{"role": "system", "content": "\n".join(grounded_notes)}] + llm_messages
 
             streamed_chunks: List[str] = []

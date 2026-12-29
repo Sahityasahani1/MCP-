@@ -1,21 +1,25 @@
-"""Kaggle Dataset Discovery and Download Tool.
+"""Kaggle Dataset Discovery and Download Tool [P1.1 / P2.4].
 
-Handles authenticated search and download via the Kaggle API/CLI.
-Provides SQLite TTL caching and an automated Benchmark/Mock mode if Kaggle credentials
-are not yet configured, ensuring zero pipeline blockage during initial setup.
+Handles authenticated Kaggle search, metadata inspection, and dataset download.
+Never silently serves benchmark catalog results or synthesizes fake CSVs unless
+DEMO_MODE=true (or explicit allow_demo_fallback=True). Separated cache namespaces
+ensure demo/degraded items never poison live search caches.
 """
+
+from __future__ import annotations
 
 import os
 import re
-import json
-import zipfile
+import time
 from pathlib import Path
-from typing import List, Dict, Any, Optional
-from .cache import global_cache
+from typing import Any, Dict, List, Optional
+
+from .cache import global_cache, normalize_query_text
+from .discovery_config import get_discovery_config
+from .discovery_models import SearchEnvelope, SearchSourceStatus
 
 DATASET_ID_REGEX = re.compile(r"^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$")
 
-# Curated benchmark datasets for mock/demo mode when credentials are not configured
 BENCHMARK_CATALOG = [
     {
         "dataset_id": "mlg-ulb/creditcardfraud",
@@ -24,7 +28,9 @@ BENCHMARK_CATALOG = [
         "usability_score": 0.85,
         "url": "https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud",
         "download_count": 520000,
-        "tags": ["fraud", "finance", "classification", "imbalanced"],
+        "tags": ["fraud", "finance", "classification", "imbalanced", "tabular"],
+        "formats": ["CSV"],
+        "source": "Kaggle",
     },
     {
         "dataset_id": "blastchar/telco-customer-churn",
@@ -34,6 +40,8 @@ BENCHMARK_CATALOG = [
         "url": "https://www.kaggle.com/datasets/blastchar/telco-customer-churn",
         "download_count": 310000,
         "tags": ["churn", "telecom", "classification", "tabular"],
+        "formats": ["CSV"],
+        "source": "Kaggle",
     },
     {
         "dataset_id": "crawford/emnist",
@@ -43,6 +51,8 @@ BENCHMARK_CATALOG = [
         "url": "https://www.kaggle.com/datasets/crawford/emnist",
         "download_count": 180000,
         "tags": ["vision", "ocr", "deep learning", "handwritten"],
+        "formats": ["CSV"],
+        "source": "Kaggle",
     },
     {
         "dataset_id": "camnugent/california-housing-prices",
@@ -52,6 +62,8 @@ BENCHMARK_CATALOG = [
         "url": "https://www.kaggle.com/datasets/camnugent/california-housing-prices",
         "download_count": 290000,
         "tags": ["housing", "regression", "geospatial", "tabular"],
+        "formats": ["CSV"],
+        "source": "Kaggle",
     },
     {
         "dataset_id": "robikscube/hourly-energy-consumption",
@@ -61,18 +73,245 @@ BENCHMARK_CATALOG = [
         "url": "https://www.kaggle.com/datasets/robikscube/hourly-energy-consumption",
         "download_count": 140000,
         "tags": ["time series", "energy", "forecasting", "tabular"],
+        "formats": ["CSV"],
+        "source": "Kaggle",
     },
 ]
 
+_PLACEHOLDER_VALUES = {"", "your_kaggle_username", "your_kaggle_key", "none", "null", "changeme"}
+
 
 def _has_kaggle_credentials() -> bool:
-    """Check if Kaggle authentication is available."""
+    """Checks whether real (non-placeholder) Kaggle API authentication exists."""
     kaggle_json = Path.home() / ".kaggle" / "kaggle.json"
     if kaggle_json.exists():
         return True
-    if os.getenv("KAGGLE_USERNAME") and os.getenv("KAGGLE_KEY"):
-        return True
-    return False
+    u = (os.getenv("KAGGLE_USERNAME") or "").strip()
+    k = (os.getenv("KAGGLE_KEY") or "").strip()
+    return u.lower() not in _PLACEHOLDER_VALUES and k.lower() not in _PLACEHOLDER_VALUES
+
+
+def find_kaggle_datasets_envelope(
+    query: str,
+    max_results: int = 5,
+    min_usability_score: float = 0.70,
+    max_size_mb: int = 250,
+    use_cache: bool = True,
+) -> SearchEnvelope:
+    """Searches Kaggle datasets cleanly, returning explicit status when unconfigured or failed."""
+    cfg = get_discovery_config()
+    if not cfg.ENABLE_KAGGLE_CONNECTOR:
+        return SearchEnvelope(
+            items=[],
+            sources=[SearchSourceStatus(source="Kaggle", status="skipped", message="Kaggle connector disabled.")],
+            query=query,
+        )
+
+    clean_query = normalize_query_text(query)
+    if not clean_query:
+        return SearchEnvelope(
+            items=[],
+            sources=[SearchSourceStatus(source="Kaggle", status="zero_results", message="Empty search query.")],
+            query=query,
+        )
+
+    max_results = max(1, min(max_results, 20))
+    cache_params = {
+        "query": clean_query,
+        "max_results": max_results,
+        "min_usability_score": min_usability_score,
+        "max_size_mb": max_size_mb,
+    }
+    t0 = time.perf_counter()
+
+    if use_cache:
+        cached_live, _ = global_cache.get_with_meta("kaggle_search", cache_params, namespace="live")
+        if cached_live is not None:
+            return SearchEnvelope(
+                items=cached_live,
+                sources=[
+                    SearchSourceStatus(
+                        source="Kaggle",
+                        status="ok",
+                        cached=True,
+                        latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                        result_count=len(cached_live),
+                    )
+                ],
+                query=query,
+            )
+
+    if not _has_kaggle_credentials():
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        if cfg.DEMO_MODE:
+            if use_cache:
+                cached_fb, _ = global_cache.get_with_meta("kaggle_search", cache_params, namespace="fallback")
+                if cached_fb is not None:
+                    return SearchEnvelope(
+                        items=cached_fb,
+                        sources=[
+                            SearchSourceStatus(
+                                source="Kaggle",
+                                status="degraded",
+                                message="Demo catalog cached.",
+                                cached=True,
+                                latency_ms=latency_ms,
+                                result_count=len(cached_fb),
+                                is_demo=True,
+                            )
+                        ],
+                        degraded=True,
+                        warnings=["Kaggle credentials missing; curated demo catalog shown because DEMO_MODE=true."],
+                        query=query,
+                    )
+
+            q_tokens = [w for w in re.findall(r"\w+", clean_query) if len(w) > 2]
+            matches = []
+            for item in BENCHMARK_CATALOG:
+                item_text = (item["title"] + " " + item["dataset_id"] + " " + " ".join(item["tags"])).lower()
+                matched_tokens = [t for t in q_tokens if t in item_text]
+                if matched_tokens and item["size_mb"] <= max_size_mb and item["usability_score"] >= min_usability_score:
+                    matches.append({
+                        **item,
+                        "is_mock_demo": True,
+                        "is_fallback": True,
+                        "_relevance": len(matched_tokens),
+                    })
+            matches.sort(key=lambda x: x.pop("_relevance", 0), reverse=True)
+            demo_res = matches[:max_results]
+            if use_cache and demo_res:
+                global_cache.set_for_status("kaggle_search", cache_params, demo_res, source_status="degraded")
+            return SearchEnvelope(
+                items=demo_res,
+                sources=[
+                    SearchSourceStatus(
+                        source="Kaggle",
+                        status="degraded" if demo_res else "zero_results",
+                        message="Kaggle credentials missing; demo catalog served.",
+                        latency_ms=latency_ms,
+                        result_count=len(demo_res),
+                        is_demo=bool(demo_res),
+                    )
+                ],
+                degraded=bool(demo_res),
+                warnings=(["Kaggle credentials missing; curated demo catalog shown because DEMO_MODE=true."] if demo_res else []),
+                query=query,
+            )
+
+        return SearchEnvelope(
+            items=[],
+            sources=[
+                SearchSourceStatus(
+                    source="Kaggle",
+                    status="skipped",
+                    message="Kaggle API credentials not configured.",
+                    latency_ms=latency_ms,
+                    result_count=0,
+                )
+            ],
+            degraded=False,
+            warnings=["Kaggle search skipped because API credentials are not configured."],
+            query=query,
+        )
+
+    try:
+        from kaggle.api.kaggle_api_extended import KaggleApi
+
+        api = KaggleApi()
+        api.authenticate()
+
+        raw_datasets = api.dataset_list(search=clean_query, sort_by="votes", max_size=max_size_mb * 1024 * 1024)
+        results: List[Dict[str, Any]] = []
+        for ds in raw_datasets:
+            dataset_id = getattr(ds, "ref", f"{getattr(ds, 'ownerName', '')}/{getattr(ds, 'name', '')}")
+            size_mb = round(getattr(ds, "totalBytes", 0) / (1024 * 1024), 2)
+            usability = float(getattr(ds, "usabilityRating", 0.75) or 0.75)
+            if usability >= min_usability_score and size_mb <= max_size_mb:
+                results.append({
+                    "dataset_id": dataset_id,
+                    "title": getattr(ds, "title", dataset_id),
+                    "size_mb": size_mb,
+                    "usability_score": usability,
+                    "url": f"https://www.kaggle.com/datasets/{dataset_id}",
+                    "download_count": int(getattr(ds, "downloadCount", 0) or 0),
+                    "votes": int(getattr(ds, "voteCount", 0) or 0),
+                    "source": "Kaggle",
+                    "is_mock_demo": False,
+                    "is_fallback": False,
+                })
+            if len(results) >= max_results:
+                break
+
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        if not results:
+            if use_cache:
+                global_cache.set_for_status("kaggle_search", cache_params, [], source_status="zero_results")
+            return SearchEnvelope(
+                items=[],
+                sources=[
+                    SearchSourceStatus(
+                        source="Kaggle",
+                        status="zero_results",
+                        message="No matching Kaggle datasets found.",
+                        latency_ms=latency_ms,
+                        result_count=0,
+                    )
+                ],
+                query=query,
+            )
+
+        if use_cache:
+            global_cache.set_for_status("kaggle_search", cache_params, results, source_status="ok")
+        return SearchEnvelope(
+            items=results,
+            sources=[SearchSourceStatus(source="Kaggle", status="ok", latency_ms=latency_ms, result_count=len(results))],
+            query=query,
+        )
+
+    except Exception as exc:
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        if cfg.DEMO_MODE:
+            q_tokens = [w for w in re.findall(r"\w+", clean_query) if len(w) > 2]
+            matched_fb = [
+                {**item, "is_mock_demo": True, "is_fallback": True, "note": f"Fallback: {str(exc)[:60]}"}
+                for item in BENCHMARK_CATALOG
+                if any(t in (item["title"] + " " + " ".join(item["tags"])).lower() for t in q_tokens)
+            ]
+            demo_items = matched_fb[:max_results]
+            if use_cache and demo_items:
+                global_cache.set_for_status("kaggle_search", cache_params, demo_items, source_status="degraded")
+            return SearchEnvelope(
+                items=demo_items,
+                sources=[
+                    SearchSourceStatus(
+                        source="Kaggle",
+                        status="degraded" if demo_items else "error",
+                        message=f"Kaggle API failed; demo catalog used ({str(exc)[:80]}).",
+                        latency_ms=latency_ms,
+                        result_count=len(demo_items),
+                        is_demo=bool(demo_items),
+                    )
+                ],
+                degraded=True,
+                warnings=[f"Kaggle live search unavailable ({str(exc)[:60]})."],
+                query=query,
+            )
+
+        return SearchEnvelope(
+            items=[],
+            sources=[
+                SearchSourceStatus(
+                    source="Kaggle",
+                    status="error",
+                    message=f"Kaggle API failed: {str(exc)[:120]}",
+                    latency_ms=latency_ms,
+                    result_count=0,
+                )
+            ],
+            degraded=True,
+            warnings=["Kaggle live search failed; no fallback catalog substituted."],
+            query=query,
+        )
 
 
 def find_kaggle_datasets(
@@ -82,114 +321,57 @@ def find_kaggle_datasets(
     max_size_mb: int = 250,
     use_cache: bool = True,
 ) -> List[Dict[str, Any]]:
-    """Search for Kaggle datasets matching user query with TTL caching."""
-    clean_query = query.strip().lower()
-    max_results = max(1, min(max_results, 10))
-    cache_params = {
-        "query": clean_query,
-        "max_results": max_results,
-        "min_usability_score": min_usability_score,
-        "max_size_mb": max_size_mb,
-    }
-
-    # 1. Check TTL Cache
-    if use_cache:
-        cached = global_cache.get("kaggle_search", cache_params)
-        if cached is not None:
-            return cached
-
-    # 2. Fetch or Benchmark Fallback
-    if not _has_kaggle_credentials():
-        q_tokens = [w for w in re.findall(r"\w+", clean_query) if len(w) > 2]
-        matches = []
-        for item in BENCHMARK_CATALOG:
-            item_text = (item["title"] + " " + item["dataset_id"] + " " + " ".join(item["tags"])).lower()
-            matched_tokens = [t for t in q_tokens if t in item_text]
-            if matched_tokens or not clean_query:
-                if item["size_mb"] <= max_size_mb and item["usability_score"] >= min_usability_score:
-                    matches.append({
-                        **item,
-                        "is_mock_demo": True,
-                        "_relevance": len(matched_tokens) if matched_tokens else 0,
-                    })
-
-        matches.sort(key=lambda x: x.get("_relevance", 0), reverse=True)
-        for m in matches:
-            m.pop("_relevance", None)
-
-        # Only return fallback benchmark items if query is empty or matched relevant tokens
-        if not matches and not clean_query:
-            matches = [{**item, "is_mock_demo": True} for item in BENCHMARK_CATALOG[:max_results]]
-        results = matches[:max_results]
-    else:
-        try:
-            from kaggle.api.kaggle_api_extended import KaggleApi
-            api = KaggleApi()
-            api.authenticate()
-
-            raw_datasets = api.dataset_list(search=clean_query, sort_by="votes", max_size=max_size_mb * 1024 * 1024)
-            results = []
-            for ds in raw_datasets:
-                dataset_id = getattr(ds, "ref", f"{getattr(ds, 'ownerName', '')}/{getattr(ds, 'name', '')}")
-                size_mb = round(getattr(ds, "totalBytes", 0) / (1024 * 1024), 2)
-                usability = getattr(ds, "usabilityRating", 0.75)
-
-                if usability >= min_usability_score and size_mb <= max_size_mb:
-                    results.append({
-                        "dataset_id": dataset_id,
-                        "title": getattr(ds, "title", dataset_id),
-                        "size_mb": size_mb,
-                        "usability_score": usability,
-                        "url": f"https://www.kaggle.com/datasets/{dataset_id}",
-                        "download_count": getattr(ds, "downloadCount", 0),
-                        "is_mock_demo": False,
-                    })
-                if len(results) >= max_results:
-                    break
-        except Exception as e:
-            q_tokens = [w for w in re.findall(r"\w+", clean_query) if len(w) > 2]
-            matched_fb = [
-                {**item, "is_mock_demo": True, "note": f"Fallback: {str(e)[:60]}"}
-                for item in BENCHMARK_CATALOG
-                if any(t in (item["title"] + " " + " ".join(item["tags"])).lower() for t in q_tokens) or not clean_query
-            ]
-            results = matched_fb[:max_results]
-
-    # 3. Cache result
-    if use_cache and results:
-        global_cache.set("kaggle_search", cache_params, results, ttl_seconds=86400)
-
-    return results
+    """Backward-compatible wrapper returning Kaggle dataset records."""
+    return list(
+        find_kaggle_datasets_envelope(
+            query=query,
+            max_results=max_results,
+            min_usability_score=min_usability_score,
+            max_size_mb=max_size_mb,
+            use_cache=use_cache,
+        ).items
+    )
 
 
-def inspect_dataset(dataset_id: str) -> Dict[str, Any]:
-    """Inspect dataset metadata and file structure prior to download."""
+def inspect_dataset(dataset_id: str, allow_demo_fallback: Optional[bool] = None) -> Dict[str, Any]:
+    """Inspects dataset metadata and file list prior to download."""
     if not DATASET_ID_REGEX.match(dataset_id):
         raise ValueError(f"Invalid dataset_id format: '{dataset_id}'. Must match 'owner/dataset-name'.")
 
+    cfg = get_discovery_config()
+    demo_ok = cfg.DEMO_MODE if allow_demo_fallback is None else allow_demo_fallback
+
     if not _has_kaggle_credentials():
+        if demo_ok:
+            return {
+                "dataset_id": dataset_id,
+                "status": "available",
+                "files": ["data.csv", "metadata.json"],
+                "formats": ["CSV"],
+                "estimated_rows": 10000,
+                "demo_mode": True,
+            }
         return {
             "dataset_id": dataset_id,
-            "status": "available",
-            "files": ["data.csv", "metadata.json"],
-            "formats": ["CSV"],
-            "estimated_rows": 10000,
-            "demo_mode": True,
+            "status": "unavailable",
+            "message": "Kaggle credentials are not configured.",
+            "files": [],
+            "formats": [],
+            "demo_mode": False,
         }
 
     try:
         from kaggle.api.kaggle_api_extended import KaggleApi
+
         api = KaggleApi()
         api.authenticate()
-
         files_obj = api.dataset_list_files(dataset_id)
         filenames = [f.name for f in getattr(files_obj, "files", [])]
-
         return {
             "dataset_id": dataset_id,
             "status": "available",
-            "files": filenames[:10],
-            "formats": list({f.split(".")[-1].upper() for f in filenames if "." in f}),
+            "files": filenames[:20],
+            "formats": sorted({f.split(".")[-1].upper() for f in filenames if "." in f}),
             "total_files": len(filenames),
             "demo_mode": False,
         }
@@ -198,27 +380,36 @@ def inspect_dataset(dataset_id: str) -> Dict[str, Any]:
             "dataset_id": dataset_id,
             "status": "error",
             "error_message": str(e),
-            "demo_mode": True,
+            "demo_mode": False,
         }
 
 
 def download_kaggle_dataset(
     dataset_id: str,
     target_dir: str = "./data/raw",
+    allow_demo_fallback: Optional[bool] = None,
 ) -> Dict[str, Any]:
-    """Download and extract a Kaggle dataset into a localized raw storage directory."""
-    if not DATASET_ID_REGEX.match(dataset_id):
+    """Downloads a Kaggle dataset cleanly. Never synthesizes fake CSVs unless demo mode is active."""
+    if not DATASET_ID_REGEX.match(dataset_id) or ".." in dataset_id:
         raise ValueError(f"Invalid dataset_id format: '{dataset_id}'. Must match 'owner/dataset-name'.")
+
+    cfg = get_discovery_config()
+    demo_ok = cfg.DEMO_MODE if allow_demo_fallback is None else allow_demo_fallback
 
     sanitized_folder = dataset_id.replace("/", "_")
     output_path = Path(target_dir).resolve() / sanitized_folder
-    output_path.mkdir(parents=True, exist_ok=True)
 
     if not _has_kaggle_credentials():
+        if not demo_ok:
+            raise RuntimeError(
+                f"Kaggle download unavailable for '{dataset_id}': Kaggle API credentials are not configured (set DEMO_MODE=true only for offline demos)."
+            )
+
+        output_path.mkdir(parents=True, exist_ok=True)
         sample_csv = output_path / "dataset.csv"
         if not sample_csv.exists():
-            import pandas as pd
             import numpy as np
+            import pandas as pd
 
             np.random.seed(42)
             n_rows = 500
@@ -238,14 +429,16 @@ def download_kaggle_dataset(
             "local_path": str(output_path),
             "files": [f.name for f in output_path.glob("*.csv")],
             "is_mock_generated": True,
-            "message": "Generated structured benchmark CSV (Kaggle credentials not supplied).",
+            "is_synthetic": True,
+            "message": "Generated synthetic benchmark CSV (DEMO_MODE=true; Kaggle credentials not configured).",
         }
 
+    output_path.mkdir(parents=True, exist_ok=True)
     try:
         from kaggle.api.kaggle_api_extended import KaggleApi
+
         api = KaggleApi()
         api.authenticate()
-
         api.dataset_download_files(dataset_id, path=str(output_path), unzip=True, quiet=False)
         csv_files = [f.name for f in output_path.glob("*.csv")]
         return {
@@ -255,6 +448,7 @@ def download_kaggle_dataset(
             "files": [f.name for f in output_path.iterdir()],
             "csv_files": csv_files,
             "is_mock_generated": False,
+            "is_synthetic": False,
         }
     except Exception as e:
         raise RuntimeError(f"Kaggle download failed: {str(e)}")

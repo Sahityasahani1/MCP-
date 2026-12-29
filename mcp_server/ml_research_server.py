@@ -222,6 +222,9 @@ def trigger_data_pipeline(
                 test_size=test_size,
                 target_col_override=target_column,
             )
+            if download_info.get("is_synthetic") or download_info.get("is_mock_generated"):
+                pipeline_result["is_synthetic"] = True
+                pipeline_result["is_mock_generated"] = True
         pipeline_result["source_dataset_id"] = dataset_id
         return json.dumps(pipeline_result, indent=2)
     except Exception as e:

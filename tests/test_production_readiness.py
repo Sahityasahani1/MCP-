@@ -10,6 +10,7 @@ Verifies:
 """
 
 import sys
+import os
 import json
 import uuid
 import asyncio
@@ -114,12 +115,20 @@ def test_isolated_subprocess_worker_and_anti_burst():
     state_store.release_user_job(uid)
     state_store.release_user_job(uid)
 
-    res = asyncio.run(
-        run_pipeline_isolated(
-            dataset_id="mlg-ulb/creditcardfraud",
-            timeout_seconds=60.0,
+    prev_demo = os.environ.get("DEMO_MODE")
+    os.environ["DEMO_MODE"] = "true"
+    try:
+        res = asyncio.run(
+            run_pipeline_isolated(
+                dataset_id="mlg-ulb/creditcardfraud",
+                timeout_seconds=60.0,
+            )
         )
-    )
+    finally:
+        if prev_demo is None:
+            os.environ.pop("DEMO_MODE", None)
+        else:
+            os.environ["DEMO_MODE"] = prev_demo
     assert res["status"] == "success", f"Isolated worker failed: {res}"
     assert res["stats_after"]["health_score"] >= res["stats_before"]["health_score"]
     print(f" -> Isolated subprocess pipeline completed cleanly: Health {res['stats_before']['health_score']} -> {res['stats_after']['health_score']}")
@@ -127,7 +136,7 @@ def test_isolated_subprocess_worker_and_anti_burst():
 
 def test_huggingface_download_and_multiformat_upload():
     print("\n[PROD TEST 5] Testing Hugging Face Dataset Download & Multi-Format Ingestion...")
-    dl = download_huggingface_dataset("mstz/heart-failure", target_dir="./data/raw")
+    dl = download_huggingface_dataset("mstz/heart-failure", target_dir="./data/raw", allow_demo_fallback=True)
     assert dl["status"] == "downloaded"
     assert Path(dl["local_path"]).exists()
 

@@ -98,59 +98,66 @@ def test_br03_sse_stream_orchestration():
 def test_br04_hitl_approval_gate():
     print("\n[BENCHMARK BR-04] Testing Human-in-the-Loop (HITL) Token Approval Engine...")
     session_id = "test_hitl_sess_2"
+    prev_demo = os.environ.get("DEMO_MODE")
+    os.environ["DEMO_MODE"] = "true"
+    try:
+        # Step 1: Query that triggers cleaning proposal
+        async def run_clean_prompt():
+            tokens_found = []
+            async for chunk in AgentOrchestrator.stream_chat_turn(
+                message="Clean and download the credit card fraud dataset",
+                session_id=session_id,
+                provider_override="mock",
+            ):
+                if chunk.startswith("data: "):
+                    payload = json.loads(chunk[6:].strip())
+                    if payload.get("type") == "hitl_required":
+                        tokens_found.append(payload["approval_token"])
+            return tokens_found
 
-    # Step 1: Query that triggers cleaning proposal
-    async def run_clean_prompt():
-        tokens_found = []
-        async for chunk in AgentOrchestrator.stream_chat_turn(
-            message="Clean and download the credit card fraud dataset",
-            session_id=session_id,
-            provider_override="mock",
-        ):
-            if chunk.startswith("data: "):
-                payload = json.loads(chunk[6:].strip())
-                if payload.get("type") == "hitl_required":
-                    tokens_found.append(payload["approval_token"])
-        return tokens_found
+        tokens = asyncio.run(run_clean_prompt())
+        assert len(tokens) > 0, "Agent must intercept data cleaning and issue a HITL approval token"
+        approval_token = tokens[0]
+        print(f" -> Intercepted action. Generated cryptographic token: {approval_token}")
 
-    tokens = asyncio.run(run_clean_prompt())
-    assert len(tokens) > 0, "Agent must intercept data cleaning and issue a HITL approval token"
-    approval_token = tokens[0]
-    print(f" -> Intercepted action. Generated cryptographic token: {approval_token}")
+        # Step 2: Execute approval stream with the issued token
+        async def run_approval():
+            approval_events = []
+            async for chunk in AgentOrchestrator.stream_approval_execution(
+                approval_token=approval_token,
+                session_id=session_id,
+            ):
+                if chunk.startswith("data: "):
+                    approval_events.append(json.loads(chunk[6:].strip()))
+            return approval_events
 
-    # Step 2: Execute approval stream with the issued token
-    async def run_approval():
-        approval_events = []
-        async for chunk in AgentOrchestrator.stream_approval_execution(
-            approval_token=approval_token,
-            session_id=session_id,
-        ):
-            if chunk.startswith("data: "):
-                approval_events.append(json.loads(chunk[6:].strip()))
-        return approval_events
+        approval_events = asyncio.run(run_approval())
+        approval_types = [e.get("type") for e in approval_events]
+        print(f" -> Approval stream events: {approval_types}")
 
-    approval_events = asyncio.run(run_approval())
-    approval_types = [e.get("type") for e in approval_events]
-    print(f" -> Approval stream events: {approval_types}")
+        assert "tool_result" in approval_types, "Must emit pipeline result after approval"
+        assert "complete" in approval_types
 
-    assert "tool_result" in approval_types, "Must emit pipeline result after approval"
-    assert "complete" in approval_types
+        # Step 3: Test replay attack / invalid token
+        async def test_replay():
+            errs = []
+            async for chunk in AgentOrchestrator.stream_approval_execution(
+                approval_token=approval_token,  # Already used!
+                session_id=session_id,
+            ):
+                if chunk.startswith("data: "):
+                    errs.append(json.loads(chunk[6:].strip()))
+            return errs
 
-    # Step 3: Test replay attack / invalid token
-    async def test_replay():
-        errs = []
-        async for chunk in AgentOrchestrator.stream_approval_execution(
-            approval_token=approval_token,  # Already used!
-            session_id=session_id,
-        ):
-            if chunk.startswith("data: "):
-                errs.append(json.loads(chunk[6:].strip()))
-        return errs
-
-    replay_events = asyncio.run(test_replay())
-    assert replay_events[0]["type"] == "error", "Reusing an approval token must be rejected"
-    print(" -> Replay attack successfully thwarted.")
-    print(" [PASSED BR-04]")
+        replay_events = asyncio.run(test_replay())
+        assert replay_events[0]["type"] == "error", "Reusing an approval token must be rejected"
+        print(" -> Replay attack successfully thwarted.")
+        print(" [PASSED BR-04]")
+    finally:
+        if prev_demo is None:
+            os.environ.pop("DEMO_MODE", None)
+        else:
+            os.environ["DEMO_MODE"] = prev_demo
 
 
 def test_br05_data_api_and_path_traversal():
