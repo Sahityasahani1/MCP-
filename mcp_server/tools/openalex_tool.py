@@ -37,6 +37,7 @@ OPENALEX_SELECT_FIELDS = ",".join([
     "open_access",
     "best_oa_location",
     "primary_location",
+    "locations",
     "abstract_inverted_index",
 ])
 
@@ -149,8 +150,14 @@ def _parse_openalex_work(w: Dict[str, Any], idx: int) -> Dict[str, Any]:
     oa_info = w.get("open_access", {}) or {}
     best_loc = w.get("best_oa_location") or {}
     primary_loc = w.get("primary_location") or {}
+    extra_locs = w.get("locations") or []
 
     candidate_pdf = best_loc.get("pdf_url") or primary_loc.get("pdf_url")
+    if not candidate_pdf:
+        for loc in extra_locs:
+            if isinstance(loc, dict) and loc.get("pdf_url"):
+                candidate_pdf = loc.get("pdf_url")
+                break
     if not candidate_pdf and _is_likely_pdf_url(oa_info.get("oa_url")):
         candidate_pdf = oa_info.get("oa_url")
 

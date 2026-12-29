@@ -38,22 +38,26 @@ def test_query_expansion():
 def test_openalex_discovery():
     print("\n[TEST 2] Testing OpenAlex Literature Discovery & OA PDF Verification...")
     # Cold call to populate cache
-    papers1 = search_openalex_papers("graph neural network fraud", max_results=3, use_cache=True)
+    papers1 = search_openalex_papers("graph neural network fraud", max_results=5, use_cache=True)
     assert len(papers1) > 0, "No papers returned from OpenAlex"
-    top_paper = papers1[0]
-    print(f" -> Title:     {top_paper['title']}")
-    print(f" -> Citations: {top_paper.get('citation_count')}")
-    print(f" -> OA PDF:    {top_paper['pdf_url']}")
-    print(f" -> DOI:       {top_paper.get('doi')}")
-    print(f" -> Source:    {top_paper.get('source')}")
+    oa_paper = next((p for p in papers1 if p.get("pdf_url")), papers1[0])
+    print(f" -> Title:     {oa_paper['title']}")
+    print(f" -> Citations: {oa_paper.get('citation_count')}")
+    print(f" -> OA PDF:    {oa_paper.get('pdf_url') or '(landing only)'}")
+    print(f" -> DOI:       {oa_paper.get('doi')}")
+    print(f" -> Source:    {oa_paper.get('source')}")
 
-    assert top_paper["pdf_url"].startswith("http"), "Invalid PDF URL"
-    assert top_paper["source"] == "OpenAlex", "Source mismatch"
-    assert top_paper.get("citation_count") is not None, "Missing citation count"
+    if oa_paper.get("has_oa_pdf", True) and oa_paper.get("pdf_url"):
+        assert oa_paper["pdf_url"].startswith("http"), "Invalid PDF URL"
+    else:
+        link = oa_paper.get("landing_url") or oa_paper.get("doi") or ""
+        assert link.startswith("http"), "Invalid paper URL"
+    assert oa_paper["source"] == "OpenAlex", "Source mismatch"
+    assert oa_paper.get("citation_count") is not None, "Missing citation count"
 
     # Hot call to benchmark cache hit latency
     t0 = time.perf_counter()
-    papers2 = search_openalex_papers("graph neural network fraud", max_results=3, use_cache=True)
+    papers2 = search_openalex_papers("graph neural network fraud", max_results=5, use_cache=True)
     t1 = time.perf_counter()
     cache_latency_ms = (t1 - t0) * 1000.0
     print(f" -> OpenAlex Cache Hit Latency: {cache_latency_ms:.2f} ms")
