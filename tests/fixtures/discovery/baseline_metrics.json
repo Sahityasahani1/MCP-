@@ -1,0 +1,51 @@
+{
+  "total_queries": 60,
+  "recall_at_10": 0.871,
+  "ndcg_at_10": 0.4631,
+  "mrr": 0.3334,
+  "top3_dataset_relevance_hit": 0.7576,
+  "oa_pdf_availability": 0.8966,
+  "duplicate_rate": 0.1169,
+  "degraded_fallback_rate": 0.6909,
+  "zero_result_accuracy": 0.0,
+  "routing_accuracy": 0.9333,
+  "duplicate_expansion_count": 10,
+  "sample_failures": [
+    {
+      "id": "GQ-003",
+      "reason": "Topical query falsely skipped as meta"
+    },
+    {
+      "id": "GQ-015",
+      "reason": "Topical query falsely skipped as meta"
+    },
+    {
+      "id": "GQ-041",
+      "reason": "Topical query falsely skipped as meta"
+    },
+    {
+      "id": "GQ-042",
+      "reason": "Topical query falsely skipped as meta"
+    },
+    {
+      "id": "GQ-051",
+      "reason": "Disallowed fallback returned: {'W3047214432', 'W3118944111'}"
+    },
+    {
+      "id": "GQ-052",
+      "reason": "Disallowed fallback returned: {'W3118944111'}"
+    },
+    {
+      "id": "GQ-053",
+      "reason": "Zero-result returned items: {'W3047214432', '2409.11122', 'W3118944111', 'W4404740001', 'W2963403333', '2008.08692', 'vitaliy-sharandin/synthetic-fraud-detection'}"
+    },
+    {
+      "id": "GQ-054",
+      "reason": "Disallowed fallback returned: {'W4404740001'}"
+    },
+    {
+      "id": "GQ-055",
+      "reason": "Disallowed fallback returned: {'W2963403333'}"
+    }
+  ]
+}
