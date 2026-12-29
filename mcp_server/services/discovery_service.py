@@ -31,6 +31,7 @@ from tools.query_planner import plan_query
 
 from tools.paper_ranker import rank_papers
 from tools.dataset_ranker import rank_datasets
+from tools.paper_insights import extract_structured_paper_insight, compare_papers_insights
 
 
 class DiscoveryService:
@@ -294,6 +295,36 @@ class DiscoveryService:
 
     def extract_pdf(self, pdf_url: str, focus_query: str = "") -> Dict[str, Any]:
         return self._pdf_extractor(pdf_url=pdf_url, focus_query=focus_query)
+
+    def extract_structured_insight(
+        self,
+        pdf_url: str,
+        focus_query: str = "",
+        title: str = "",
+        use_cache: bool = True,
+    ) -> Dict[str, Any]:
+        return extract_structured_paper_insight(
+            pdf_url=pdf_url,
+            focus_query=focus_query,
+            title=title,
+            use_cache=use_cache,
+            pdf_extractor=self._pdf_extractor,
+        )
+
+    def compare_papers(
+        self,
+        papers: List[Dict[str, Any]],
+        focus_query: str = "",
+        max_papers: int = 3,
+        use_cache: bool = True,
+    ) -> List[Dict[str, Any]]:
+        return compare_papers_insights(
+            paper_items=papers,
+            focus_query=focus_query,
+            max_papers=max_papers,
+            use_cache=use_cache,
+            pdf_extractor=self._pdf_extractor,
+        )
 
     @staticmethod
     def _safe_call_env(source_name: str, fn: Callable[..., SearchEnvelope], **kwargs: Any) -> SearchEnvelope:

@@ -310,19 +310,28 @@ class AgentOrchestrator:
 
                 yield f"data: {HITLRequiredEvent(dataset_id=target_ds, cleaning_recipe=recipe, approval_token=token).model_dump_json()}\n\n"
 
-            # Optional PDF Insights extraction when user shares an academic PDF URL or requests paper deep-dive
-            pdf_excerpts: List[Dict[str, Any]] = []
+            # Optional Structured PaperInsight Comparison when user shares PDF URLs or asks for deep comparison [P4.4]
+            paper_insights: List[Dict[str, Any]] = []
             target_pdf_urls: List[str] = list(route_info["pdf_urls"])
             if not target_pdf_urls and found_papers and any(k in msg_lower for k in ["compare", "methodology", "loss function", "read pdf", "extract from pdf", "deep dive"]):
-                target_pdf_urls = [p["pdf_url"] for p in found_papers[:2] if p.get("pdf_url")]
+                target_pdf_urls = [p["pdf_url"] for p in found_papers[:3] if p.get("pdf_url")]
 
             if target_pdf_urls:
                 yield f"data: {ThoughtEvent(content='Reading research paper PDFs...').model_dump_json()}\n\n"
-                pdf_tasks = [asyncio.to_thread(_default_discovery_service.extract_pdf, pdf_url=u, focus_query=clean_keywords) for u in target_pdf_urls]
-                pdf_results = await asyncio.gather(*pdf_tasks, return_exceptions=True)
-                for res in pdf_results:
-                    if isinstance(res, dict) and res.get("excerpts"):
-                        pdf_excerpts.append(res)
+                target_papers_for_pdf = []
+                for u in target_pdf_urls[:3]:
+                    match_p = next((p for p in found_papers if p.get("pdf_url") == u), None)
+                    target_papers_for_pdf.append(match_p or {"pdf_url": u, "title": "", "id": u})
+                insights_res = await asyncio.to_thread(
+                    _default_discovery_service.compare_papers,
+                    target_papers_for_pdf,
+                    clean_keywords,
+                    3,
+                    True,
+                )
+                paper_insights = [ins for ins in (insights_res or []) if isinstance(ins, dict) and ins.get("excerpts")]
+                if paper_insights:
+                    yield f"data: {ToolResultEvent(tool='extract_paper_insights', result=paper_insights).model_dump_json()}\n\n"
 
             # 4. Synthesize with Sustainable LLM (BYOK support + token-by-token streaming + resilient fallback)
             effective_prov = (provider_override or settings.MODEL_PROVIDER).lower()
@@ -337,7 +346,7 @@ class AgentOrchestrator:
 
             adapter = get_model_adapter(provider_override, api_key_override=byok_key)
             llm_messages = list(formatted_messages)
-            if found_papers or found_datasets or target_ds or pdf_excerpts:
+            if found_papers or found_datasets or target_ds or paper_insights:
                 grounded_notes = [
                     "You are AMRA (Autonomous ML Research Agent). Base your answer strictly on these verified tool results (never invent URLs or metrics):"
                 ]
@@ -348,9 +357,16 @@ class AgentOrchestrator:
                             for p in found_papers[:5]
                         )
                     )
-                if pdf_excerpts:
-                    for pe in pdf_excerpts:
-                        grounded_notes.append(f"PDF Excerpts ({pe.get('pdf_url')}): " + " | ".join(pe.get("excerpts", [])[:2]))
+                if paper_insights:
+                    for pi in paper_insights:
+                        ex_str = " | ".join(
+                            f"[p.{ex.get('page')} | {ex.get('section')}] {ex.get('text')}"
+                            for ex in (pi.get("excerpts") or [])[:2]
+                            if isinstance(ex, dict)
+                        )
+                        grounded_notes.append(
+                            f"PaperInsight ({pi.get('pdf_url')}): method={pi.get('method')} | dataset={pi.get('dataset')} | metrics={pi.get('metrics')} | results={pi.get('results')} | excerpts={ex_str}"
+                        )
                 if found_datasets:
                     grounded_notes.append(
                         "Datasets: " + "; ".join(
@@ -473,6 +489,7 @@ class AgentOrchestrator:
                     "datasets_count": len(found_datasets),
                     "papers": found_papers,
                     "datasets": found_datasets,
+                    "paper_insights": paper_insights,
                     "costAudit": {
                         "provider": llm_result["provider"],
                         "model": llm_result["model"],

@@ -62,3 +62,54 @@ def test_chunk_page_sections_bounds_chunk_lengths():
     assert len(chunks) >= 2
     assert all(25 <= len(c["text"]) <= 600 for c in chunks)
     assert all(c["page"] == 2 and c["section"] == "Methodology" for c in chunks)
+
+
+def test_structured_paper_insight_and_comparison_deterministic_and_cached_llm(isolated_query_cache, monkeypatch):
+    from tools import paper_insights as pi_mod
+
+    public_dns = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("128.84.21.199", 443))]
+    gnn_pdf = load_discovery_fixture("sample_paper_gnn.pdf")
+    tabular_pdf = load_discovery_fixture("sample_paper_tabular.pdf")
+
+    def fake_open(url, timeout=10.0):
+        return _MockHTTPResp(tabular_pdf if "2207" in url else gnn_pdf)
+
+    llm_calls = []
+
+    def fake_llm(query, chunks):
+        llm_calls.append(len(chunks))
+        assert len(chunks) <= 8
+        return {"problem": "LLM-synthesized fraud camouflage comparison", "method": "CARE-GNN + RL sampling"}
+
+    with patch("socket.getaddrinfo", return_value=public_dns), \
+         patch.object(pdf_mod, "_open_single_hop_no_redirect", side_effect=fake_open), \
+         patch.object(pdf_mod, "global_cache", isolated_query_cache), \
+         patch.object(pi_mod, "global_cache", isolated_query_cache):
+        items = [
+            {"id": "2008.08692", "title": "CARE-GNN Fraud", "pdf_url": "https://arxiv.org/pdf/2008.08692.pdf"},
+            {"id": "2207.08815", "title": "Tabular GBDT vs NN", "pdf_url": "https://arxiv.org/pdf/2207.08815.pdf"},
+        ]
+        monkeypatch.setenv("ENABLE_LLM_PAPER_INSIGHTS", "false")
+        comp = pi_mod.compare_papers_insights(items, focus_query="methodology focal loss lightgbm")
+        assert len(comp) == 2
+        assert comp[0]["status"] == "success"
+        assert comp[0]["excerpts"]
+        assert comp[0]["method"] or comp[0]["problem"]
+        assert llm_calls == []
+
+        # With ENABLE_LLM_PAPER_INSIGHTS=true, second identical call hits cache
+        monkeypatch.setenv("ENABLE_LLM_PAPER_INSIGHTS", "true")
+        ins1 = pi_mod.extract_structured_paper_insight(
+            "https://arxiv.org/pdf/2008.08692.pdf",
+            focus_query="similarity focal loss",
+            llm_summarizer=fake_llm,
+        )
+        ins2 = pi_mod.extract_structured_paper_insight(
+            "https://arxiv.org/pdf/2008.08692.pdf",
+            focus_query="similarity focal loss",
+            llm_summarizer=fake_llm,
+        )
+        assert ins1["problem"] == "LLM-synthesized fraud camouflage comparison"
+        assert ins2["problem"] == "LLM-synthesized fraud camouflage comparison"
+        assert len(llm_calls) == 1
+
