@@ -57,6 +57,25 @@ def test_production_security_fail_fast():
         raised = True
     assert raised, "Production validator must fail fast on default secrets/dev OAuth!"
 
+    # Template placeholders from .env.production.example must never pass production validation
+    for bad_jwt, bad_api in (
+        ("REPLACE_WITH_64_CHAR_RANDOM_HEX_SECRET", "y" * 24),
+        ("x" * 32, "REPLACE_WITH_48_CHAR_RANDOM_HEX_SECRET"),
+        ("your_" + "x" * 30, "y" * 24),
+    ):
+        placeholder_cfg = Settings(
+            ENVIRONMENT="production",
+            JWT_SECRET_KEY=bad_jwt,
+            API_AUTH_KEY=bad_api,
+            ALLOW_DEV_OAUTH=False,
+        )
+        rejected = False
+        try:
+            placeholder_cfg.validate_production_security()
+        except RuntimeError:
+            rejected = True
+        assert rejected, "Production validator must reject placeholder secrets!"
+
     safe = Settings(
         ENVIRONMENT="production",
         JWT_SECRET_KEY="x" * 32,
@@ -64,7 +83,8 @@ def test_production_security_fail_fast():
         ALLOW_DEV_OAUTH=False,
     )
     safe.validate_production_security()
-    print(" -> Fail-fast production secret enforcement verified.")
+    assert Settings(MAX_DATASET_DOWNLOAD_MB=123).MAX_DATASET_DOWNLOAD_MB == 123
+    print(" -> Fail-fast production default/placeholder secret enforcement verified.")
 
 
 def test_tenant_data_isolation():

@@ -251,38 +251,18 @@ python tests/test_phase4_security_devops.py
 
 ## 7. CI/CD & Deployment Strategy
 
-### Cloudflare Pages Edge Deployment:
-- **Build Output Directory:** `.next`
-- **Build Command:** `npm run pages:build` (or `npx @cloudflare/next-on-pages`)
-- **Headers & Routing:** `public/_headers` (immutable edge caching, security headers) and `public/_routes.json`
-- **Wrangler Configuration:** `wrangler.toml` with `nodejs_compat` compatibility flags.
+### Production Deployment (Docker Compose + HTTPS Reverse Proxy — Recommended)
+- **Build context hygiene:** `.dockerignore` excludes `.env*`, `frontend/node_modules`, `frontend/.next`, `data/`, `processed_data/`, `.git`, caches, and local DB files so secrets and host artifacts never enter images.
+- **Frontend build:** `Dockerfile.frontend` runs `npm ci` and bakes `API_PROXY_TARGET` (default `http://backend:8000`) at build time; `NEXT_PUBLIC_API_URL` is passed as a build arg. Leave it empty for same-origin `/api/*` proxying behind Compose, or set it to the public API origin.
+- **Compose stack (`docker-compose.yml`):** `redis` (internal network only, healthchecked), `backend` (healthchecked), `pipeline-worker`, and `frontend` (healthchecked). Production settings from `.env` are forwarded explicitly to the relevant services.
+- **TLS & network:** Place Caddy/Nginx or Cloudflare Tunnel in front of frontend (`3000`) and backend (`8000`); do not publish Redis (`6379`) on the host.
+- **Fail-fast config:** `validate_production_security()` rejects production startup with default or template placeholder secrets (`REPLACE_WITH_*`, `your_*`, etc.) and `ALLOW_DEV_OAUTH=true`.
+- **Smoke checks:** `/api/health`, `/api/health/ready`, login, one literature/dataset search, and one HITL approval pipeline.
 
-### Docker Compose Multi-Container Stack:
-```yaml
-version: '3.8'
-services:
-  backend:
-    build:
-      context: .
-      dockerfile: Dockerfile.backend
-    ports:
-      - "8000:8000"
-    env_file: .env
-    volumes:
-      - ./data:/app/data
-      - ./processed_data:/app/processed_data
-
-  frontend:
-    build:
-      context: ./frontend
-      dockerfile: ../Dockerfile.frontend
-    ports:
-      - "3000:3000"
-    environment:
-      - NEXT_PUBLIC_API_URL=http://backend:8000
-    depends_on:
-      - backend
-```
+### Cloudflare Pages / Edge Note
+- Direct Cloudflare Pages deployment of this Next.js app is **not supported as-is** (Next.js server rewrites and the FastAPI backend are required).
+- `public/_headers`, `public/_routes.json`, and `wrangler.toml` remain for Cloudflare CDN/DNS/edge caching when Cloudflare fronts the Docker deployment.
+- For native Pages/Workers deployment, add an OpenNext or `@cloudflare/next-on-pages` adapter and route `/api/*` to a separately hosted FastAPI backend.
 
 ### GitHub Actions CI Workflow (`.github/workflows/ci.yml`):
 - Triggers on every push and pull request to `main`.

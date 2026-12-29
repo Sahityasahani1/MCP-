@@ -38,6 +38,8 @@ frontend/node_modules/
 frontend/.next/
 frontend/out/
 frontend/build/
+frontend/tsconfig.tsbuildinfo
+*.tsbuildinfo
 .npm
 .yarn
 

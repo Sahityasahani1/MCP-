@@ -525,6 +525,7 @@ class AgentOrchestrator:
         acquired_user_slot = False
         job_id = None
         token_owner = None
+        pipeline_timeout = max(1.0, float(settings.PIPELINE_JOB_TIMEOUT_SECONDS))
         try:
             task_info = state_store.peek_hitl_token(approval_token)
             if not task_info:
@@ -586,7 +587,7 @@ class AgentOrchestrator:
             yield f"data: {ToolStartEvent(tool='trigger_data_pipeline', args={'dataset_id': dataset_id, 'job_id': job_id, **recipe}).model_dump_json()}\n\n"
             yield ": keepalive\n\n"
 
-            # Run cleaning pipeline in isolated OS subprocess guarded by global semaphore & 60s killswitch
+            # Run cleaning pipeline in isolated OS subprocess guarded by global semaphore & configurable killswitch
             worker_user_scope = effective_uid if token_owner else None
             try:
                 async with state_store.get_global_semaphore():
@@ -600,13 +601,14 @@ class AgentOrchestrator:
                             test_size=recipe.get("test_size", 0.2),
                             target_column=recipe.get("target_column"),
                             user_id=worker_user_scope,
-                            timeout_seconds=60.0,
+                            timeout_seconds=pipeline_timeout,
                         ),
-                        timeout=60.0,
+                        timeout=pipeline_timeout,
                     )
             except asyncio.TimeoutError:
-                amra_db.update_pipeline_job(job_id=job_id, status="timeout", error_message="Exceeded 60s execution limit")
-                yield f"data: {ErrorEvent(error_message=f'Execution watchdog triggered: data pipeline for {dataset_id} exceeded 60s timeout limit.').model_dump_json()}\n\n"
+                limit_label = f"{pipeline_timeout:g}s"
+                amra_db.update_pipeline_job(job_id=job_id, status="timeout", error_message=f"Exceeded {limit_label} execution limit")
+                yield f"data: {ErrorEvent(error_message=f'Execution watchdog triggered: data pipeline for {dataset_id} exceeded {limit_label} timeout limit.').model_dump_json()}\n\n"
                 return
 
             if parsed_result.get("status") == "error":

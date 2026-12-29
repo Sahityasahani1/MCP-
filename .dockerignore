@@ -1,0 +1,51 @@
+# Git, editor & CI metadata
+.git
+.gitignore
+.github/
+.vscode/
+.idea/
+
+# Secrets and local environment files (never bake into images)
+.env
+.env.*
+**/.env
+**/.env.*
+kaggle.json
+*.pem
+*.key
+
+# Python caches and local virtual environments
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+
+# Frontend dependencies and build output
+frontend/node_modules/
+**/node_modules/
+frontend/.next/
+frontend/out/
+frontend/build/
+frontend/tsconfig.tsbuildinfo
+*.tsbuildinfo
+
+# Runtime data, local databases and logs
+data/
+processed_data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log
+
+# Tests, docs and bulky local artifacts not needed in images
+tests/
+docx/
+*.pdf

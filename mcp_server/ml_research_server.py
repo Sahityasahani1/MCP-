@@ -163,8 +163,8 @@ def trigger_data_pipeline(
     """
     try:
         safe_uid = "".join(c for c in (user_id or "") if c.isalnum() or c in "_-")[:40]
-        raw_base = Path("./data/raw").resolve()
-        out_base = Path("./processed_data").resolve()
+        raw_base = Path(os.getenv("DATA_RAW_DIR", "./data/raw")).resolve()
+        out_base = Path(os.getenv("DATA_PROCESSED_DIR", "./processed_data")).resolve()
         raw_target_dir = (raw_base / safe_uid) if safe_uid else raw_base
         out_target_dir = (out_base / safe_uid) if safe_uid else out_base
 
@@ -203,8 +203,13 @@ def trigger_data_pipeline(
         else:
             hf_ids = {item["dataset_id"].lower() for item in HF_BENCHMARK_CATALOG}
             is_hf = (source and "hugging" in source.lower()) or (dataset_id.lower() in hf_ids)
+            max_download_mb = max(1, int(os.getenv("MAX_DATASET_DOWNLOAD_MB", "250")))
             if is_hf:
-                download_info = _download_huggingface(dataset_id=dataset_id, target_dir=str(raw_target_dir))
+                download_info = _download_huggingface(
+                    dataset_id=dataset_id,
+                    target_dir=str(raw_target_dir),
+                    max_size_mb=max_download_mb,
+                )
             else:
                 download_info = _download_kaggle(dataset_id=dataset_id, target_dir=str(raw_target_dir))
             dataset_folder = download_info["local_path"]

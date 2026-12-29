@@ -232,7 +232,8 @@ async def upload_csv_dataset(
         clean_name = f"{clean_stem}{matched_ext}"
         target_path = (raw_dir / clean_name).resolve()
 
-    max_bytes = 250 * 1024 * 1024
+    max_mb = max(1, int(settings.MAX_DATASET_DOWNLOAD_MB))
+    max_bytes = max_mb * 1024 * 1024
     chunk_size = 1024 * 1024
     total_bytes = 0
 
@@ -243,7 +244,7 @@ async def upload_csv_dataset(
                 if total_bytes > max_bytes:
                     f.close()
                     target_path.unlink(missing_ok=True)
-                    raise HTTPException(status_code=400, detail="File exceeds 250 MB ceiling limit.")
+                    raise HTTPException(status_code=400, detail=f"File exceeds {max_mb} MB ceiling limit.")
                 f.write(chunk)
     except HTTPException:
         raise

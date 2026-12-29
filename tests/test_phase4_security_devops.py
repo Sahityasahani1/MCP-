@@ -164,15 +164,59 @@ def test_docker_and_ci_configuration():
         compose_cfg = yaml.safe_load(f)
 
     assert "services" in compose_cfg, "docker-compose.yml must define services"
-    assert "backend" in compose_cfg["services"], "Missing backend service in docker-compose.yml"
-    assert "frontend" in compose_cfg["services"], "Missing frontend service in docker-compose.yml"
-    print(" -> docker-compose.yml syntax and service definitions verified.")
+    services = compose_cfg["services"]
+    for svc in ("redis", "backend", "pipeline-worker", "frontend"):
+        assert svc in services, f"Missing {svc} service in docker-compose.yml"
+
+    # Build context hygiene: secrets, host node_modules and runtime data must never leak into images
+    dockerignore_path = PROJECT_ROOT / ".dockerignore"
+    assert dockerignore_path.exists(), ".dockerignore is missing"
+    dockerignore = dockerignore_path.read_text(encoding="utf-8")
+    for required_pattern in (".env", ".env.*", "frontend/node_modules/", "frontend/.next/", "data/", ".git"):
+        assert required_pattern in dockerignore, f".dockerignore must exclude {required_pattern}"
+
+    # Redis must stay on the internal Compose network (no public 6379 publish)
+    redis_svc = services["redis"]
+    assert not redis_svc.get("ports"), "Redis must not publish a host port in production compose"
+    assert "healthcheck" in redis_svc, "Redis service must define a healthcheck"
+
+    # Backend/worker/frontend health & production env passthrough
+    for svc in ("backend", "frontend"):
+        assert "healthcheck" in services[svc], f"{svc} service must define a healthcheck"
+
+    backend_env = "\n".join(str(x) for x in services["backend"].get("environment", []))
+    for required_env in (
+        "ENVIRONMENT=",
+        "DEMO_MODE=",
+        "DATA_RAW_DIR=",
+        "DATA_PROCESSED_DIR=",
+        "MAX_DATASET_DOWNLOAD_MB=",
+        "PIPELINE_JOB_TIMEOUT_SECONDS=",
+        "RATE_LIMIT_CHAT_RPM=",
+        "RATE_LIMIT_UPLOAD_RPH=",
+        "CLOUDFLARE_API_TOKEN=",
+        "ENABLE_LLM_QUERY_PLANNER=",
+    ):
+        assert required_env in backend_env, f"backend env missing {required_env}"
+
+    worker_env = "\n".join(str(x) for x in services["pipeline-worker"].get("environment", []))
+    for required_env in ("DATA_RAW_DIR=", "DATA_PROCESSED_DIR=", "MAX_DATASET_DOWNLOAD_MB=", "PIPELINE_JOB_TIMEOUT_SECONDS="):
+        assert required_env in worker_env, f"pipeline-worker env missing {required_env}"
+
+    frontend_args = "\n".join(str(x) for x in services["frontend"].get("build", {}).get("args", []))
+    assert "NEXT_PUBLIC_API_URL=" in frontend_args, "frontend build must accept NEXT_PUBLIC_API_URL arg"
+    assert "API_PROXY_TARGET=http://backend:8000" in frontend_args, "frontend build must bake Compose backend proxy target"
+    print(" -> docker-compose.yml syntax, healthchecks, Redis isolation & env passthrough verified.")
 
     # Check Dockerfiles
     docker_backend = PROJECT_ROOT / "Dockerfile.backend"
     docker_frontend = PROJECT_ROOT / "Dockerfile.frontend"
     assert docker_backend.exists(), "Dockerfile.backend is missing"
     assert docker_frontend.exists(), "Dockerfile.frontend is missing"
+    frontend_dockerfile = docker_frontend.read_text(encoding="utf-8")
+    assert "npm ci" in frontend_dockerfile, "Dockerfile.frontend must use reproducible npm ci"
+    assert "ARG API_PROXY_TARGET" in frontend_dockerfile, "Dockerfile.frontend must accept API_PROXY_TARGET build arg"
+    assert "ENV API_PROXY_TARGET" in frontend_dockerfile, "Dockerfile.frontend must export API_PROXY_TARGET before next build"
     print(" -> Dockerfile.backend and Dockerfile.frontend verified.")
 
     # Check CI Workflow
@@ -188,12 +232,15 @@ def test_docker_and_ci_configuration():
 def test_watchdog_timeout_architecture():
     print("\n[PHASE 4 - TEST 6] Execution Watchdog Timeout Architecture Check...")
 
-    # Verify that orchestrator implements asyncio.wait_for timeout
+    # Verify that orchestrator implements an env-configurable asyncio.wait_for watchdog (default 60s)
     import inspect
+    from backend.app.config import Settings
     source = inspect.getsource(AgentOrchestrator.stream_approval_execution)
     assert "asyncio.wait_for" in source, "Watchdog timeout must wrap trigger_data_pipeline"
-    assert "timeout=60.0" in source, "Watchdog timeout must be set to 60.0 seconds"
-    print(" -> Verified 60.0s hard execution watchdog killswitch in AgentOrchestrator.")
+    assert "PIPELINE_JOB_TIMEOUT_SECONDS" in source, "Watchdog timeout must honor PIPELINE_JOB_TIMEOUT_SECONDS"
+    assert "timeout=pipeline_timeout" in source, "asyncio.wait_for must receive the configured pipeline_timeout"
+    assert Settings.model_fields["PIPELINE_JOB_TIMEOUT_SECONDS"].default == 60.0, "Default pipeline watchdog must remain 60.0s"
+    print(" -> Verified configurable execution watchdog killswitch (default 60.0s) in AgentOrchestrator.")
     print(" [PASSED TEST 6]")
 
 

@@ -20,10 +20,10 @@ class Settings(BaseSettings):
     OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
     OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "qwen2.5:14b")
     
-    # Storage Paths
+    # Storage Paths (env-overridable; defaults match Docker volume mounts)
     BASE_DIR: Path = Path(__file__).resolve().parent.parent.parent
-    DATA_RAW_DIR: Path = BASE_DIR / "data" / "raw"
-    DATA_PROCESSED_DIR: Path = BASE_DIR / "processed_data"
+    DATA_RAW_DIR: Path = Path(os.getenv("DATA_RAW_DIR", str(BASE_DIR / "data" / "raw")))
+    DATA_PROCESSED_DIR: Path = Path(os.getenv("DATA_PROCESSED_DIR", str(BASE_DIR / "processed_data")))
 
     # Security & Authentication
     API_AUTH_KEY: str = os.getenv("API_AUTH_KEY", "amra-secret-key-2026")
@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     PIPELINE_JOB_TIMEOUT_SECONDS: float = float(os.getenv("PIPELINE_JOB_TIMEOUT_SECONDS", "60.0"))
     RATE_LIMIT_CHAT_RPM: int = int(os.getenv("RATE_LIMIT_CHAT_RPM", "30"))
     RATE_LIMIT_UPLOAD_RPH: int = int(os.getenv("RATE_LIMIT_UPLOAD_RPH", "20"))
+    MAX_DATASET_DOWNLOAD_MB: int = max(1, int(os.getenv("MAX_DATASET_DOWNLOAD_MB", "250")))
 
     # Search Accuracy, Discovery Connectors, Cache TTLs & Optional LLM Caps
     DEMO_MODE: bool = os.getenv("DEMO_MODE", "false").lower() in ("true", "1", "yes")
@@ -120,14 +121,29 @@ class Settings(BaseSettings):
         env_file = ".env"
         extra = "ignore"
 
+    @staticmethod
+    def _is_placeholder_secret(value: str) -> bool:
+        """Detects template/example secret values that must never be used in production."""
+        normalized = (value or "").strip().lower()
+        markers = ("replace_with", "replace-with", "your_", "your-", "changeme", "change_me", "change-me", "placeholder")
+        return not normalized or any(marker in normalized for marker in markers)
+
     def validate_production_security(self) -> None:
-        """Fails fast on startup if production runs with unsafe default secrets or dev OAuth."""
+        """Fails fast on startup if production runs with unsafe default/placeholder secrets or dev OAuth."""
         if self.ENVIRONMENT.lower() != "production":
             return
-        if self.JWT_SECRET_KEY == "amra-jwt-production-secret-key-2026-v2" or len(self.JWT_SECRET_KEY) < 24:
-            raise RuntimeError("SECURITY ERROR: Set a strong JWT_SECRET_KEY (>=24 chars) in production.")
-        if self.API_AUTH_KEY == "amra-secret-key-2026" or len(self.API_AUTH_KEY) < 16:
-            raise RuntimeError("SECURITY ERROR: Set a strong API_AUTH_KEY (>=16 chars) in production.")
+        if (
+            self.JWT_SECRET_KEY == "amra-jwt-production-secret-key-2026-v2"
+            or len(self.JWT_SECRET_KEY) < 24
+            or self._is_placeholder_secret(self.JWT_SECRET_KEY)
+        ):
+            raise RuntimeError("SECURITY ERROR: Set a strong JWT_SECRET_KEY (>=24 chars, not a template placeholder) in production.")
+        if (
+            self.API_AUTH_KEY == "amra-secret-key-2026"
+            or len(self.API_AUTH_KEY) < 16
+            or self._is_placeholder_secret(self.API_AUTH_KEY)
+        ):
+            raise RuntimeError("SECURITY ERROR: Set a strong API_AUTH_KEY (>=16 chars, not a template placeholder) in production.")
         if self.ALLOW_DEV_OAUTH:
             raise RuntimeError("SECURITY ERROR: ALLOW_DEV_OAUTH must be false in production.")
 

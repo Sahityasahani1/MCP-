@@ -6,7 +6,7 @@
 [![Operating Cost](https://img.shields.io/badge/Operating%20Cost-%240.00%20(Free%20Tier)-brightgreen.svg)](#sustainable-model-selection)
 [![Literature Sources](https://img.shields.io/badge/Literature-arXiv%20%7C%20OpenAlex%20(250M%2B)-yellow.svg)](#1-dual-stream-literature-discovery-engine-arxiv--openalex)
 [![Dataset Hubs](https://img.shields.io/badge/Datasets-Kaggle%20%7C%20Hugging%20Face%20(150K%2B)-orange.svg)](#2-multi-source-tabular-dataset-acquisition-kaggle--hugging-face-hub)
-[![Cloudflare Edge](https://img.shields.io/badge/Edge%20CDN-Cloudflare%20Pages%20(330%2B%20PoPs)-F38020.svg)](#6-cloudflare-pages-edge-deployment--3-tier-caching-topology)
+[![Cloudflare Edge](https://img.shields.io/badge/Edge%20CDN-Optional%20Cloudflare%20(330%2B%20PoPs)-F38020.svg)](#6-cloudflare-edge-caching--3-tier-load-mitigation-caching-topology)
 [![Authentication](https://img.shields.io/badge/Auth-Multi--Tenant%20%7C%20PBKDF2%20%7C%20OAuth%202.0-blueviolet.svg)](#5-multi-tenant-authentication--persistent-sqlite-wal-database)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://python.org)
 [![Next.js](https://img.shields.io/badge/Frontend-Next.js%2015%20(Brutalist)-black.svg)](https://nextjs.org)
@@ -46,9 +46,9 @@ This project introduces 6 major production-grade engineering contributions to th
 - **Problem Solved:** Lack of user accounts, insecure direct object references (IDOR), and cross-user research thread leakage.
 - **Implementation:** Multi-tenant SQLite database running in high-concurrency WAL mode (`PRAGMA journal_mode=WAL;`). Uses NIST-compliant PBKDF2-HMAC-SHA256 password cryptography (100,000 iterations, 16-byte random salt) and PyJWT session management (7-day expiration). Supports multi-provider social authentication via **Google (Gmail)**, **GitHub**, and **Microsoft (Outlook)** OAuth 2.0 flows, paired with a zero-friction developer sandbox fallback. All conversation threads and messages are strictly partitioned by `user_id`. Features a dedicated Neo-Brutalist authentication portal (`/login`) and dynamic header profile pill with single-click logout.
 
-### 6. Cloudflare Pages Edge Deployment & 3-Tier Load-Mitigation Caching Topology
+### 6. Cloudflare Edge Caching & 3-Tier Load-Mitigation Caching Topology
 - **Problem Solved:** Server crashes and upstream API rate limiting during high-concurrency traffic bursts.
-- **Implementation:** Cloudflare Pages edge deployment architecture with custom `public/_headers` (1-year immutable caching for static assets, edge stale-while-revalidate headers, DDoS protection), `public/_routes.json` edge routing manifest, and `wrangler.toml`. Backed by a 3-tier caching topology:
+- **Implementation:** Optional Cloudflare CDN/edge integration with custom `public/_headers` (1-year immutable caching for static assets, edge stale-while-revalidate headers, DDoS protection), `public/_routes.json` edge routing manifest, and `wrangler.toml`. The app is deployed via Docker Compose + HTTPS reverse proxy (direct Cloudflare Pages deployment requires an extra Next.js adapter). Backed by a 3-tier caching topology:
   - *Tier 1 (Global Edge):* Cloudflare CDN across 330+ edge PoPs.
   - *Tier 2 (In-Memory RAM):* FastAPI thread-safe LRU/TTL cache (`backend/app/cache.py`) handling $> 23,000\text{ Requests/Sec}$ with $< 0.01\text{ ms}$ latency under simulated load bursts (99.9% latency reduction).
   - *Tier 3 (Persistent Disk):* SQLite query store (`mcp_query_cache.db`) preserving searches across restarts.
@@ -60,7 +60,7 @@ This project introduces 6 major production-grade engineering contributions to th
 
 ```mermaid
 flowchart TD
-    subgraph Edge ["Tier 1: Global Edge Tier (Cloudflare Pages)"]
+    subgraph Edge ["Tier 1: Optional Global Edge Tier (Cloudflare CDN)"]
         CF["Cloudflare Edge CDN (330+ Global PoPs)"]
         EdgeHeaders["Edge Cache-Control & Security Headers (_headers)"]
         EdgeRoutes["Edge Routing Manifest (_routes.json)"]
@@ -222,15 +222,22 @@ Open `http://localhost:3000` in your browser.
 - **Cloudflare Edge Dashboard:** `http://localhost:3000/cloudflare`
 - **FastAPI Telemetry Probe:** `http://127.0.0.1:8000/api/cache/stats`
 
-### Option B: Cloudflare Pages Deployment
+### Option B: Production Docker Compose (Recommended)
 
-```powershell
-cd frontend
-npm run pages:build
-npx wrangler pages deploy .next
+```bash
+cp .env.production.example .env
+# Edit .env: set ENVIRONMENT=production, real random JWT_SECRET_KEY/API_AUTH_KEY,
+# ALLOW_DEV_OAUTH=false, one LLM API key, and your public HTTPS URLs.
+# Replace ALL placeholders; startup validation rejects REPLACE_WITH_*/default secrets.
+docker compose up -d --build
 ```
+- Put Caddy/Nginx or Cloudflare Tunnel in front of ports 3000/8000 for TLS; do not expose Redis (internal-only in Compose).
+- Leave `NEXT_PUBLIC_API_URL` empty for same-origin `/api/*` proxying through the frontend container, or set it to your public API origin and add the frontend origin to `CORS_ALLOWED_ORIGINS`.
+- Smoke-check `/api/health`, `/api/health/ready`, login, a literature/dataset search, and one HITL approval pipeline.
 
-### Option C: Docker Compose
+> **Cloudflare Pages note:** Direct `wrangler pages deploy .next` deployment is not supported for this Next.js app because it relies on server rewrites and a separate FastAPI backend. Use Docker Compose + reverse proxy, or add an OpenNext/`@cloudflare/next-on-pages` adapter. Cloudflare can still front the deployment as CDN/DNS, and `public/_headers` + `public/_routes.json` remain available.
+
+### Option C: Local Docker Smoke Run
 
 ```bash
 docker compose up --build
