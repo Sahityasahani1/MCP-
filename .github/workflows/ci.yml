@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * *"
 
 jobs:
   backend-audit:
@@ -49,6 +52,29 @@ jobs:
 
     - name: Run Roadmap Phases 1-4 Security, ML & Streaming Benchmark
       run: python tests/test_roadmap_phases.py
+
+    - name: Run Offline Discovery & PDF Pytest Suite
+      run: |
+        python -m pytest tests/test_search_contracts.py tests/test_fixtures_harness.py tests/test_golden_queries.py tests/test_cache_separation.py tests/test_pdf_security.py tests/test_pdf_extraction.py tests/test_pdf_ranking.py tests/test_query_utils.py tests/test_arxiv_query_builder.py tests/test_no_silent_fallback.py tests/test_orchestrator_routing.py tests/test_orchestrator_stream.py tests/test_openalex_tool.py tests/test_arxiv_tool.py tests/test_hf_tool.py tests/test_kaggle_tool.py tests/test_dataset_inspector.py tests/test_extra_connectors.py tests/test_query_planner.py tests/test_paper_ranker.py tests/test_dataset_ranker.py tests/test_discovery_service.py -q
+
+    - name: Run Offline Search Quality Evaluation Gate
+      run: python tests/eval_search_quality.py --gate
+
+  nightly-live-smoke:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      RUN_LIVE_SEARCH_TESTS: "true"
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+    - name: Install Python Dependencies
+      run: pip install -r backend/requirements.txt -r mcp_server/requirements.txt pytest
+    - name: Run Multi-Source Live Smoke Check
+      run: python tests/test_multi_source.py
 
   frontend-build:
     runs-on: ubuntu-latest
