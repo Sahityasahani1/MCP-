@@ -302,3 +302,23 @@ npm run build
 ---
 
 *End of plan. Every audit finding is mapped in Section 10; no task may be dropped without updating this document and notifying the coordinator.*
+
+---
+
+## 15. Rollout, Rollback Runbook & Monthly Maintenance Cadence [P6.2 / P6.5]
+
+### Rollout Defaults (Zero Cost & Zero Silent Fallback)
+- Default environment flags: `DEMO_MODE=false`, `ENABLE_LLM_QUERY_PLANNER=false`, `ENABLE_LLM_RERANK=false`, `ENABLE_PDF_OCR=false`, `ENABLE_PDF_EMBEDDINGS=false`, `ENABLE_LLM_PAPER_INSIGHTS=false`, `ENABLE_ZENODO_CONNECTOR=false`, `ENABLE_DATAGOV_CONNECTOR=false`, `ENABLE_PWC_CONNECTOR=false`.
+- Core enabled live registries: `arXiv`, `OpenAlex`, `Kaggle`, `Hugging Face`, `OpenML`, `UCI`.
+
+### Emergency Rollback Steps
+1. **Disable optional LLM / OCR / external connectors:** Reset any toggled feature flag (`ENABLE_LLM_*`, `ENABLE_PDF_*`, `ENABLE_ZENODO_CONNECTOR`, `ENABLE_DATAGOV_CONNECTOR`) to `false` in `.env` and restart the backend worker/API process.
+2. **Purge stale or bad cache namespaces without flushing auth DB:**
+   - Edge/RAM cache: `POST /api/cache/purge` (authenticated request).
+   - Disk SQLite query cache: run `python -c "import sys; sys.path.insert(0,'mcp_server'); from tools.cache import global_cache; print(global_cache.invalidate())"` or selectively `invalidate(namespace='fallback')` / `invalidate(namespace='zero_result')`.
+3. **Verify post-rollback baseline:** Run `python tests/eval_search_quality.py --gate` and `python tests/test_phase4_security_devops.py`.
+
+### Monthly Maintenance Cadence (`[P6.5]`)
+1. Run `RUN_LIVE_SEARCH_TESTS=true python tests/test_multi_source.py` and verify upstream connector schemas (`arXiv`, `OpenAlex`, `Hugging Face`, `OpenML`, `UCI`).
+2. Refresh `tests/fixtures/discovery/` snapshots and review `golden_queries.json` whenever upstream payloads shift; re-run `python tests/eval_search_quality.py --gate`.
+3. Audit `ALLOWED_PDF_DOMAINS` and run `pytest tests/test_pdf_security.py` to confirm SSRF protections remain intact.

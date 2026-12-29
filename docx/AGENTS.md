@@ -57,10 +57,10 @@ Every agent modifying or adding code to this repository MUST strictly abide by t
 - **Prevent Command Injection:** Never use `os.system()` or `subprocess.run(shell=True)` with unsanitized parameters. Use direct Python library APIs (e.g., `kaggle.api`, `urllib`, `pandas`) or strictly parameter-split subprocess calls.
 - **Limit Dataset Downloads:** Enforce a hard ceiling of 250 MB for Kaggle dataset downloads to protect local disk space and server memory. Reject datasets with Usability Score < 0.70 unless explicitly overridden.
 
-### RULE 4: Zero Link & Citation Hallucination
-- All academic literature returned to users must originate from verified queries to the official arXiv export API (`export.arxiv.org/api/query`).
-- Paper links must resolve directly to canonical URLs: `https://arxiv.org/abs/{arxiv_id}` and `https://arxiv.org/pdf/{arxiv_id}.pdf`.
-- Never fabricate DOI, arXiv IDs, or synthetic citation metrics.
+### RULE 4: Zero Link & Citation Hallucination (Zero Silent Fallback)
+- All academic literature returned to users must originate from verified queries to the official arXiv export API (`export.arxiv.org/api/query`) or OpenAlex works graph, fused cleanly through `DiscoveryService` (`mcp_server/services/discovery_service.py`).
+- Paper links must resolve directly to canonical URLs: `https://arxiv.org/abs/{arxiv_id}`, `https://arxiv.org/pdf/{arxiv_id}.pdf`, or verified OA repository PDFs (`ALLOWED_PDF_DOMAINS`).
+- `DEMO_MODE` defaults to `false`: never fabricate DOIs, arXiv IDs, synthetic citations, or silently fall back to hardcoded catalogs/synthetic CSVs. Emit explicit `SearchSourceStatus` warnings instead.
 
 ### RULE 5: Production Benchmark Compliance (BR-01 to BR-06)
 Before concluding any task or committing changes, ensure that all 6 global benchmark tests pass:
@@ -149,8 +149,9 @@ Whenever creating or modifying files:
    python tests/test_phase1_production.py
    python tests/test_phase2_backend.py
    python tests/test_phase4_security_devops.py
+   python tests/eval_search_quality.py --gate
    ```
-4. **Document:** Keep `BRIEF.md`, `product.md`, `ui.md`, `engineering.md`, and `README.md` in sync.
+4. **Document:** Keep `BRIEF.md`, `product.md`, `ui.md`, `engineering.md`, `SEARCH_ACCURACY_PLAN.md`, and `README.md` (and `docx/` mirrors) in sync.
 
 ---
 

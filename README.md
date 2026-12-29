@@ -236,4 +236,17 @@ npx wrangler pages deploy .next
 docker compose up --build
 ```
 - Web UI: `http://localhost:3000`
-- API Backend: `http://localhost:8000/docs`
+- API Backend: `http://127.0.0.1:8000/docs`
+
+---
+
+## Search Accuracy, Multi-Source Ranking & PDF Insight Architecture
+
+See [SEARCH_ACCURACY_PLAN.md](./SEARCH_ACCURACY_PLAN.md) (and [docx/SEARCH_ACCURACY_PLAN.md](./docx/SEARCH_ACCURACY_PLAN.md)) for the full end-to-end discovery specification:
+
+- **Decoupled Orchestration (`DiscoveryService`):** `mcp_server/services/discovery_service.py` unifies query planning (`QueryPlanner`), live connectors (`arXiv`, `OpenAlex`, `Kaggle`, `Hugging Face`, `OpenML`, `UCI`, plus optional `Zenodo` & `Data.gov`), cross-source dedupe/RRF/multi-signal ranking (`paper_ranker.py`, `dataset_ranker.py`), unified dataset inspection (`dataset_inspector.py`), and section/page-cited BM25 PDF insight comparison (`pdf_reader_tool.py`, `paper_insights.py`).
+- **Zero Silent Fallback & Degraded UX:** `DEMO_MODE=false` by default — credentials/upstream gaps return explicit `SearchSourceStatus` warnings and degraded banners rather than fabricating off-topic catalogs or synthetic data; out-of-scope queries return clean empty results.
+- **Separated SQLite Caches & SSRF Security:** `mcp_server/tools/cache.py` isolates `live`, `planner`, `fallback`, `zero_result`, `error`, and `pdf` namespaces; PDF fetching enforces HTTPS + academic domain allowlist + hop-by-hop redirect & public DNS guards (`20 MB` cap).
+- **Offline Quality Evaluation Gate:** Run `python tests/eval_search_quality.py --gate` (60 golden queries in `tests/fixtures/discovery/golden_queries.json`, zero live network calls).
+- **Feature Flags (all optional LLM/heavy features default `false`):** `DEMO_MODE`, `ENABLE_LLM_QUERY_PLANNER`, `ENABLE_LLM_RERANK`, `ENABLE_PDF_OCR`, `ENABLE_PDF_EMBEDDINGS`, `ENABLE_LLM_PAPER_INSIGHTS`, `ENABLE_ZENODO_CONNECTOR`, `ENABLE_DATAGOV_CONNECTOR`, `ENABLE_PWC_CONNECTOR`.
+- **Rollback & Maintenance Runbook:** Toggle any experimental `ENABLE_*` flag back to `false`, purge RAM/SQLite cache (`POST /api/cache/purge` or `global_cache.invalidate()`), and re-verify via `python tests/eval_search_quality.py --gate` monthly alongside `RUN_LIVE_SEARCH_TESTS=true` fixture checks.

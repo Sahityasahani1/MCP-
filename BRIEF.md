@@ -78,4 +78,12 @@ AMRA delivers 6 primary production-grade engineering contributions to the AI/ML 
 - **Throughput Under Load:** $> 23,000\text{ Requests/Sec}$ handled with 100% cache hit rate.
 - **Data Cleaning Latency:** $< 500\text{ ms}$ for datasets up to 100,000 rows.
 - **Operating Cost:** **$0.00 / month** (all capabilities engineered to function entirely within free quotas).
-- **Benchmark Compliance:** 100% passing across all 6 benchmark suites (BR-01 through BR-06, AUTH-01, EDGE-01).
+- **Benchmark Compliance:** 100% passing across all 6 benchmark suites (BR-01 through BR-06, AUTH-01, EDGE-01) plus offline discovery quality gate (`python tests/eval_search_quality.py --gate`).
+
+---
+
+## 4. Search Accuracy, Multi-Source Ranking & Degraded-Mode Trust Guarantees
+
+- **Unified `DiscoveryService` + `QueryPlanner`:** Structured intent routing, domain acronym/concept expansion, cross-source paper dedupe & RRF + multi-signal scoring (`paper_ranker.py`), anti-substring dataset scoring (`dataset_ranker.py`), and `OpenML`/`UCI` registry connectors.
+- **Zero Silent Off-Topic Fallback (`DEMO_MODE=false`):** Missing credentials or upstream outages emit explicit `SearchSourceStatus` warnings and `SOURCE STATUS NOTICE` UI banners instead of silently substituting off-topic catalogs or synthetic files.
+- **Section-Cited PDF Deep Dive & Comparison:** SSRF-hardened HTTPS PDF retrieval across verified open-access hosts with BM25 section/page chunk ranking and structured `PaperInsight` cards (`Problem`, `Method`, `Dataset`, `Metrics`, `Results`, `Limitations`).

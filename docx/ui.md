@@ -156,3 +156,8 @@ frontend/lib/
   - **Cache Management Actions:** Instant single-click `[PURGE CACHE]` button interacting with `POST /api/cache/purge` with status banners.
   - **Live HTTP Response Headers Inspector:** Inspects active `Cache-Control`, `CDN-Cache-Control`, `Cloudflare-CDN-Cache-Control`, `X-Cache: HIT/MISS`, and `Age` response headers.
 - **Header Navigation Shortcut:** Main workspace header includes an `[EDGE CACHE]` button with orange Cloudflare branding icon navigating directly to `/cloudflare`.
+
+### 4.11 Search Relevance, Provenance Badges, Source Warnings & `PaperInsight` Comparison UI
+- **PaperCard & DatasetCard Transparency:** Displays combined provenance (`ARXIV + OPENALEX`, `KAGGLE`, `OPENML`, `UCI`), `MATCH XX%` relevance badge, expandable/pill `ranking_reasons` chips, format badges (`CSV`, `PARQUET`), likely target columns + schema preview on `DatasetCard`, and high-contrast orange `DEMO FALLBACK` badges whenever fallback items are explicitly requested.
+- **Source Status Banner (`ChatInterface.tsx`):** Renders a yellow `SOURCE STATUS NOTICE` box (`#FFFF00`) whenever `degraded` or `sourceWarnings` arrive on `tool_result` or `complete` SSE events.
+- **Structured `PaperInsight` Cards:** Renders `Problem`, `Method`, `Dataset`, `Metrics`, `Results`, `Limitations`, `extraction_method`, and page/section-cited passages (`[p.N · Section]`) directly inside the assistant card.

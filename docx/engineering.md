@@ -288,3 +288,12 @@ services:
 - Triggers on every push and pull request to `main`.
 - Sets up Python 3.11, installs dependencies, and runs `pytest tests/`.
 - Builds Next.js frontend to verify TypeScript compilation and zero lint regressions.
+- Enforces the offline discovery evaluation gate (`python tests/eval_search_quality.py --gate`) against `tests/fixtures/discovery/baseline_metrics.json` plus optional scheduled `nightly-live-smoke` runs.
+
+---
+
+## 8. DiscoveryService Boundary, Separated Caching & Telemetry
+- **Orchestration Boundary (`mcp_server/services/discovery_service.py`):** Decouples `AgentOrchestrator` and `ml_research_server.py` from individual source modules via dependency-injectable connectors (`ConnectorRegistry`), `QueryPlanner`, `paper_ranker`, `dataset_ranker`, `dataset_inspector`, and `paper_insights`.
+- **Separated SQLite Cache Namespaces (`mcp_server/tools/cache.py`):** Isolates `live` (24h), `planner` (24h), `fallback` (`DEMO_MODE` 5m), `zero_result` (10m), `error` (`0s` never cached by default), and `pdf` (7d) caches.
+- **Non-PII Observability (`backend/app/logging_config.py`):** Emits single-line JSON `DiscoveryTelemetry` (`query_hash`, `source_latencies_ms`, `source_statuses`, `cache_hits`, `candidate_counts`, `returned_counts`, `degraded`) with raw query/email/token keys stripped.
+- **Environment Feature Flags (default `false`):** `DEMO_MODE`, `ENABLE_LLM_QUERY_PLANNER`, `ENABLE_LLM_RERANK`, `ENABLE_PDF_OCR`, `ENABLE_PDF_EMBEDDINGS`, `ENABLE_LLM_PAPER_INSIGHTS`, `ENABLE_ZENODO_CONNECTOR`, `ENABLE_DATAGOV_CONNECTOR`, `ENABLE_PWC_CONNECTOR`.

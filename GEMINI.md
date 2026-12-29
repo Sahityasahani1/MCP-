@@ -99,6 +99,9 @@ python tests/test_phase2_backend.py
 
 # 6. Run DevSecOps, Path Traversal & HITL Security Benchmark
 python tests/test_phase4_security_devops.py
+
+# 7. Run Offline Search Quality & Ranking Gate
+python tests/eval_search_quality.py --gate
 ```
 
 ### Benchmark Metrics:
