@@ -1,9 +1,8 @@
 """Kaggle Dataset Discovery and Download Tool [P1.1 / P2.4].
 
-Handles authenticated Kaggle search, metadata inspection, and dataset download.
-Never silently serves benchmark catalog results or synthesizes fake CSVs unless
-DEMO_MODE=true (or explicit allow_demo_fallback=True). Separated cache namespaces
-ensure demo/degraded items never poison live search caches.
+Handles authenticated Kaggle search, paging, file-list metadata inspection,
+strict usability/size filtering, and downloads without silent catalog fallback
+unless DEMO_MODE=true.
 """
 
 from __future__ import annotations
@@ -91,14 +90,27 @@ def _has_kaggle_credentials() -> bool:
     return u.lower() not in _PLACEHOLDER_VALUES and k.lower() not in _PLACEHOLDER_VALUES
 
 
+def _inspect_kaggle_files_with_api(api: Any, dataset_id: str) -> List[str]:
+    try:
+        files_obj = api.dataset_list_files(dataset_id)
+        raw_list = getattr(files_obj, "files", None)
+        if raw_list is None and isinstance(files_obj, list):
+            raw_list = files_obj
+        return [str(getattr(f, "name", f)) for f in (raw_list or [])]
+    except Exception:
+        return []
+
+
 def find_kaggle_datasets_envelope(
     query: str,
-    max_results: int = 5,
+    max_results: int = 10,
     min_usability_score: float = 0.70,
     max_size_mb: int = 250,
     use_cache: bool = True,
+    page: int = 1,
+    include_files: bool = False,
 ) -> SearchEnvelope:
-    """Searches Kaggle datasets cleanly, returning explicit status when unconfigured or failed."""
+    """Searches Kaggle datasets cleanly with votes/metadata/file inspection and explicit status."""
     cfg = get_discovery_config()
     if not cfg.ENABLE_KAGGLE_CONNECTOR:
         return SearchEnvelope(
@@ -116,11 +128,14 @@ def find_kaggle_datasets_envelope(
         )
 
     max_results = max(1, min(max_results, 20))
+    page = max(1, page)
     cache_params = {
         "query": clean_query,
         "max_results": max_results,
         "min_usability_score": min_usability_score,
         "max_size_mb": max_size_mb,
+        "page": page,
+        "include_files": include_files,
     }
     t0 = time.perf_counter()
 
@@ -220,25 +235,48 @@ def find_kaggle_datasets_envelope(
         api = KaggleApi()
         api.authenticate()
 
-        raw_datasets = api.dataset_list(search=clean_query, sort_by="votes", max_size=max_size_mb * 1024 * 1024)
+        try:
+            raw_datasets = api.dataset_list(search=clean_query, sort_by="votes", page=page, max_size=max_size_mb * 1024 * 1024)
+        except TypeError:
+            raw_datasets = api.dataset_list(search=clean_query, sort_by="votes", max_size=max_size_mb * 1024 * 1024)
+
         results: List[Dict[str, Any]] = []
-        for ds in raw_datasets:
-            dataset_id = getattr(ds, "ref", f"{getattr(ds, 'ownerName', '')}/{getattr(ds, 'name', '')}")
-            size_mb = round(getattr(ds, "totalBytes", 0) / (1024 * 1024), 2)
-            usability = float(getattr(ds, "usabilityRating", 0.75) or 0.75)
-            if usability >= min_usability_score and size_mb <= max_size_mb:
-                results.append({
-                    "dataset_id": dataset_id,
-                    "title": getattr(ds, "title", dataset_id),
-                    "size_mb": size_mb,
-                    "usability_score": usability,
-                    "url": f"https://www.kaggle.com/datasets/{dataset_id}",
-                    "download_count": int(getattr(ds, "downloadCount", 0) or 0),
-                    "votes": int(getattr(ds, "voteCount", 0) or 0),
-                    "source": "Kaggle",
-                    "is_mock_demo": False,
-                    "is_fallback": False,
-                })
+        for ds in raw_datasets or []:
+            dataset_id = str(getattr(ds, "ref", "") or f"{getattr(ds, 'ownerName', '')}/{getattr(ds, 'name', '')}").strip("/")
+            if "/" not in dataset_id:
+                continue
+            size_mb = round(float(getattr(ds, "totalBytes", 0) or 0) / (1024 * 1024), 2)
+            usability = round(float(getattr(ds, "usabilityRating", 0.75) or 0.75), 2)
+            if usability < min_usability_score or size_mb > max_size_mb:
+                continue
+
+            votes = int(getattr(ds, "voteCount", 0) or 0)
+            downloads = int(getattr(ds, "downloadCount", 0) or 0)
+            raw_tags = getattr(ds, "tags", []) or []
+            tags = [str(getattr(t, "name", t)) for t in raw_tags]
+            formats: List[str] = []
+            if include_files:
+                filenames = _inspect_kaggle_files_with_api(api, dataset_id)
+                formats = sorted({f.split(".")[-1].upper() for f in filenames if "." in f})
+
+            results.append({
+                "dataset_id": dataset_id,
+                "title": str(getattr(ds, "title", dataset_id)),
+                "size_mb": size_mb,
+                "usability_score": usability,
+                "quality_proxy": usability,
+                "url": f"https://www.kaggle.com/datasets/{dataset_id}",
+                "download_count": downloads,
+                "votes": votes,
+                "likes": votes,
+                "license": str(getattr(ds, "licenseName", "") or ""),
+                "last_modified": str(getattr(ds, "lastUpdated", "") or ""),
+                "tags": tags[:10],
+                "formats": formats,
+                "source": "Kaggle",
+                "is_mock_demo": False,
+                "is_fallback": False,
+            })
             if len(results) >= max_results:
                 break
 
@@ -252,7 +290,7 @@ def find_kaggle_datasets_envelope(
                     SearchSourceStatus(
                         source="Kaggle",
                         status="zero_results",
-                        message="No matching Kaggle datasets found.",
+                        message="No matching Kaggle datasets passed usability/size filters.",
                         latency_ms=latency_ms,
                         result_count=0,
                     )
@@ -365,8 +403,7 @@ def inspect_dataset(dataset_id: str, allow_demo_fallback: Optional[bool] = None)
 
         api = KaggleApi()
         api.authenticate()
-        files_obj = api.dataset_list_files(dataset_id)
-        filenames = [f.name for f in getattr(files_obj, "files", [])]
+        filenames = _inspect_kaggle_files_with_api(api, dataset_id)
         return {
             "dataset_id": dataset_id,
             "status": "available",
