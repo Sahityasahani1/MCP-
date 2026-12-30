@@ -51,15 +51,35 @@ async def request_tracing_middleware(request: Request, call_next):
         request_id_ctx.reset(token)
 
 
-# Enable CORS strictly for configured frontend origins & local network dev
+# Enable CORS strictly for configured frontend origins. The permissive local/LAN/Pages
+# regex is development-only and disabled in production (explicit allowlist only).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.get_cors_origins(),
-    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|.*\.pages\.dev)(:\d+)?",
+    allow_origin_regex=(
+        None
+        if settings.is_production()
+        else r"https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|.*\.pages\.dev)(:\d+)?"
+    ),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    """Adds baseline browser security headers; HSTS only on HTTPS production requests."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if settings.is_production():
+        proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").split(",")[0].strip().lower()
+        if proto == "https":
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return response
 
 # Register Routers
 app.include_router(auth.router)

@@ -225,15 +225,20 @@ Open `http://localhost:3000` in your browser.
 ### Option B: Production Docker Compose (Recommended)
 
 ```bash
-cp .env.production.example .env
-# Edit .env: set ENVIRONMENT=production, real random JWT_SECRET_KEY/API_AUTH_KEY,
-# ALLOW_DEV_OAUTH=false, one LLM API key, and your public HTTPS URLs.
+cp .env.production.example .env.production
+# Edit .env.production: set AMRA_SITE_ADDRESS=app.yourdomain.com, APP_BASE_URL and
+# BACKEND_BASE_URL=https://app.yourdomain.com, CORS_ALLOWED_ORIGINS=https://app.yourdomain.com,
+# environment=production, random JWT_SECRET_KEY/API_AUTH_KEY, ALLOW_DEV_OAUTH=false, one LLM API key.
 # Replace ALL placeholders; startup validation rejects REPLACE_WITH_*/default secrets.
-docker compose up -d --build
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
-- Put Caddy/Nginx or Cloudflare Tunnel in front of ports 3000/8000 for TLS; do not expose Redis (internal-only in Compose).
-- Leave `NEXT_PUBLIC_API_URL` empty for same-origin `/api/*` proxying through the frontend container, or set it to your public API origin and add the frontend origin to `CORS_ALLOWED_ORIGINS`.
+- `docker-compose.prod.yml` adds Caddy (`deploy/Caddyfile`) as the TLS edge on ports `80/443` with automatic HTTPS for `AMRA_SITE_ADDRESS` (Let's Encrypt for public domains; Caddy internal CA for `localhost`). `/api/*` routes directly to FastAPI and all other traffic to Next.js so SSE streams cleanly. Backend (`8000`) and frontend (`3000`) bind to `127.0.0.1` only so the proxy/TLS cannot be bypassed remotely.
+- `.env.production` is gitignored; only `.env.production.example` is tracked. Generate secrets with `python -c "import secrets; print(secrets.token_hex(32))"`.
+- Production CORS is an explicit allowlist (`APP_BASE_URL` + `CORS_ALLOWED_ORIGINS`) — localhost defaults and the LAN/Pages regex are disabled in production. The backend emits `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, and HSTS on HTTPS requests; Caddy mirrors these headers.
+- Leave `NEXT_PUBLIC_API_URL` empty for same-origin `/api/*` (browser uses relative API URLs, avoiding hardcoded HTTP/mixed content). For separate frontend/API domains, set it to the public API origin and add the frontend origin to `CORS_ALLOWED_ORIGINS`.
+- Real OAuth is optional: leave `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` (etc.) blank for email/password auth only; with `ALLOW_DEV_OAUTH=false` the social/dev-mock login endpoints are disabled and hidden in the UI. OAuth callbacks use `https://<BACKEND_BASE_URL>/api/auth/oauth/callback/<provider>`.
 - SQLite WAL databases live on named Docker volumes (`amra_sessions` for `amra_users.db`, `amra_cache` for the query cache) rather than host bind mounts; this preserves POSIX locking and avoids corruption on Windows/OneDrive bind mounts. Raw datasets and processed artifacts remain bind-mounted at `./data/raw` and `./processed_data`.
+- Local TLS smoke: set `AMRA_SITE_ADDRESS=localhost`, run the command above, then verify `curl -k https://localhost/api/health` and `https://localhost/api/health/ready` (`http://localhost:3000` also remains reachable on loopback). For public domains, point DNS at the server and allow ports 80/443.
 - Smoke-check `/api/health`, `/api/health/ready`, login, a literature/dataset search, and one HITL approval pipeline.
 
 > **Cloudflare Pages note:** Direct `wrangler pages deploy .next` deployment is not supported for this Next.js app because it relies on server rewrites and a separate FastAPI backend. Use Docker Compose + reverse proxy, or add an OpenNext/`@cloudflare/next-on-pages` adapter. Cloudflare can still front the deployment as CDN/DNS, and `public/_headers` + `public/_routes.json` remain available.

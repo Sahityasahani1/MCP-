@@ -6,11 +6,10 @@
 export function getApiBaseUrl(): string {
   const envUrl = (process.env.NEXT_PUBLIC_API_URL || "").trim().replace(/\/$/, "");
   if (envUrl) return envUrl;
+  // In the browser always prefer same-origin /api/* (proxied by Next.js rewrites
+  // or the TLS reverse proxy), avoiding hardcoded HTTP backends / mixed content.
   if (typeof window !== "undefined") {
-    const host = window.location.hostname;
-    if (host !== "localhost" && host !== "127.0.0.1") {
-      return "";
-    }
+    return "";
   }
   return "http://127.0.0.1:8000";
 }

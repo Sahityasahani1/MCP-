@@ -100,9 +100,16 @@ async def arq_pipeline_task(ctx: Dict[str, Any], job_payload: Dict[str, Any]) ->
         raise
 
 
+async def _worker_startup(ctx: Dict[str, Any]) -> None:
+    """Fail fast on unsafe production configuration before picking up jobs."""
+    from .config import settings
+    settings.validate_production_security()
+
+
 class WorkerSettings:
     """ARQ Worker configuration: run via `arq backend.app.worker.WorkerSettings`."""
     functions = [arq_pipeline_task]
+    on_startup = _worker_startup
     job_timeout = 120
     max_jobs = 4
 

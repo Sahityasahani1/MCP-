@@ -125,6 +125,10 @@ services:
       - ENVIRONMENT=${ENVIRONMENT:-development}
       - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
       - DATABASE_URL=${DATABASE_URL:-}
+      - AUTH_ENABLED=${AUTH_ENABLED:-true}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-amra-jwt-production-secret-key-2026-v2}
+      - API_AUTH_KEY=${API_AUTH_KEY:-amra-secret-key-2026}
+      - ALLOW_DEV_OAUTH=${ALLOW_DEV_OAUTH:-true}
       - R2_ENDPOINT_URL=${R2_ENDPOINT_URL:-}
       - R2_ACCESS_KEY_ID=${R2_ACCESS_KEY_ID:-}
       - R2_SECRET_ACCESS_KEY=${R2_SECRET_ACCESS_KEY:-}

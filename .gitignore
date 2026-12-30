@@ -12,6 +12,9 @@ ENV/
 # Environment & Credentials
 .env
 .env*.local
+.env.production
+.env.production.*
+!.env.production.example
 kaggle.json
 *.pem
 *.key

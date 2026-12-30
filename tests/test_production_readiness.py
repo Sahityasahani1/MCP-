@@ -84,7 +84,68 @@ def test_production_security_fail_fast():
     )
     safe.validate_production_security()
     assert Settings(MAX_DATASET_DOWNLOAD_MB=123).MAX_DATASET_DOWNLOAD_MB == 123
-    print(" -> Fail-fast production default/placeholder secret enforcement verified.")
+
+    # Additional production safety gates: auth must stay on, demo mode off, no wildcard CORS
+    for extra_kwargs in (
+        {"AUTH_ENABLED": False},
+        {"DEMO_MODE": True},
+        {"CORS_ALLOWED_ORIGINS": "*"},
+    ):
+        bad = Settings(
+            ENVIRONMENT="production",
+            JWT_SECRET_KEY="x" * 32,
+            API_AUTH_KEY="y" * 24,
+            ALLOW_DEV_OAUTH=False,
+            **extra_kwargs,
+        )
+        blocked = False
+        try:
+            bad.validate_production_security()
+        except RuntimeError:
+            blocked = True
+        assert blocked, f"Production validator must reject {extra_kwargs}!"
+
+    # CORS allowlist: production excludes implicit localhost defaults, dev keeps them
+    prod_origins = Settings(
+        ENVIRONMENT="production",
+        APP_BASE_URL="https://app.example.com",
+        CORS_ALLOWED_ORIGINS="https://www.example.com",
+        ALLOW_DEV_OAUTH=False,
+        JWT_SECRET_KEY="x" * 32,
+        API_AUTH_KEY="y" * 24,
+    ).get_cors_origins()
+    assert prod_origins == ["https://app.example.com", "https://www.example.com"], prod_origins
+    dev_origins = Settings(
+        ENVIRONMENT="development",
+        APP_BASE_URL="http://localhost:3000",
+        CORS_ALLOWED_ORIGINS="",
+    ).get_cors_origins()
+    assert "http://localhost:3000" in dev_origins
+    assert "http://127.0.0.1:3000" in dev_origins
+
+    # Baseline security headers on API responses
+    hdr_res = client.get("/api/health")
+    assert hdr_res.headers.get("x-content-type-options") == "nosniff"
+    assert hdr_res.headers.get("x-frame-options") == "DENY"
+    assert hdr_res.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+    assert "permissions-policy" in {k.lower() for k in hdr_res.headers.keys()}
+
+    # TLS reverse-proxy overlay + Caddyfile present and wired
+    compose_prod = (PROJECT_ROOT / "docker-compose.prod.yml").read_text(encoding="utf-8")
+    caddyfile = (PROJECT_ROOT / "deploy" / "Caddyfile").read_text(encoding="utf-8")
+    assert "caddy:2-alpine" in compose_prod and "!override" in compose_prod
+    assert "reverse_proxy backend:8000" in caddyfile
+    assert "reverse_proxy frontend:3000" in caddyfile
+    assert "Strict-Transport-Security" in caddyfile
+
+    # Worker validates production config on startup too, and Compose forwards the security env
+    from backend.app.worker import WorkerSettings, _worker_startup
+    assert getattr(WorkerSettings, "on_startup", None) is _worker_startup
+    base_compose = (PROJECT_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    worker_block = base_compose.split("pipeline-worker:", 1)[1].split("frontend:", 1)[0]
+    for env_key in ("JWT_SECRET_KEY", "API_AUTH_KEY", "AUTH_ENABLED", "ALLOW_DEV_OAUTH"):
+        assert env_key in worker_block, f"pipeline-worker env missing {env_key}"
+    print(" -> Fail-fast production config, CORS allowlist, security headers, reverse proxy & worker guard verified.")
 
 
 def test_tenant_data_isolation():

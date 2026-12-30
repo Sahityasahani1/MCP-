@@ -1,0 +1,37 @@
+# Production go-live overlay. Usage:
+#   docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Caddy terminates TLS on 80/443 and proxies /api/* -> backend, everything else -> frontend.
+# Backend and frontend ports are bound to loopback only so TLS cannot be bypassed remotely.
+services:
+  backend:
+    ports: !override
+      - "127.0.0.1:8000:8000"
+
+  frontend:
+    ports: !override
+      - "127.0.0.1:3000:3000"
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      - AMRA_SITE_ADDRESS=${AMRA_SITE_ADDRESS:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    mem_limit: 256m
+    cpus: "0.5"
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

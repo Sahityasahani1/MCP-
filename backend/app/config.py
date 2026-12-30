@@ -106,9 +106,17 @@ class Settings(BaseSettings):
     ]
     CORS_ALLOWED_ORIGINS: str = os.getenv("CORS_ALLOWED_ORIGINS", "")
 
+    def is_production(self) -> bool:
+        """Returns True when running with ENVIRONMENT=production."""
+        return (self.ENVIRONMENT or "").strip().lower() == "production"
+
     def get_cors_origins(self) -> list[str]:
-        """Returns deduplicated CORS allowed origins combining defaults, APP_BASE_URL, and CORS_ALLOWED_ORIGINS."""
-        origins = list(self.ALLOWED_ORIGINS)
+        """Returns deduplicated CORS allowed origins.
+
+        In production only explicitly configured origins (APP_BASE_URL and
+        CORS_ALLOWED_ORIGINS) are allowed; localhost defaults are excluded.
+        """
+        origins = [] if self.is_production() else list(self.ALLOWED_ORIGINS)
         if self.APP_BASE_URL:
             origins.append(self.APP_BASE_URL.strip().rstrip("/"))
         for extra in self.CORS_ALLOWED_ORIGINS.split(","):
@@ -129,8 +137,8 @@ class Settings(BaseSettings):
         return not normalized or any(marker in normalized for marker in markers)
 
     def validate_production_security(self) -> None:
-        """Fails fast on startup if production runs with unsafe default/placeholder secrets or dev OAuth."""
-        if self.ENVIRONMENT.lower() != "production":
+        """Fails fast on startup if production runs with unsafe defaults or dev flags."""
+        if not self.is_production():
             return
         if (
             self.JWT_SECRET_KEY == "amra-jwt-production-secret-key-2026-v2"
@@ -146,5 +154,11 @@ class Settings(BaseSettings):
             raise RuntimeError("SECURITY ERROR: Set a strong API_AUTH_KEY (>=16 chars, not a template placeholder) in production.")
         if self.ALLOW_DEV_OAUTH:
             raise RuntimeError("SECURITY ERROR: ALLOW_DEV_OAUTH must be false in production.")
+        if not self.AUTH_ENABLED:
+            raise RuntimeError("SECURITY ERROR: AUTH_ENABLED must be true in production.")
+        if self.DEMO_MODE:
+            raise RuntimeError("SECURITY ERROR: DEMO_MODE must be false in production (zero silent fallback).")
+        if any(origin.strip() == "*" for origin in self.get_cors_origins()):
+            raise RuntimeError("SECURITY ERROR: Wildcard CORS origin '*' is not allowed in production.")
 
 settings = Settings()
