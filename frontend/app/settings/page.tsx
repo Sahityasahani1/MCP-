@@ -199,9 +199,12 @@ export default function SettingsPage() {
           <div className="flex items-center gap-2 pb-3 border-b-4 border-black mb-4">
             <ShieldCheck className="w-5 h-5" />
             <h2 className="font-mono text-sm font-black uppercase">
-              PERSONAL API KEYS (OPTIONAL)
+              PERSONAL API KEYS (BYOK)
             </h2>
           </div>
+          <p className="font-mono text-[11px] font-bold text-slate-600 mb-4">
+            Keys are encrypted at rest and scoped to your account. Add your own Gemini or Groq key to use the assistant in BYOK deployments.
+          </p>
 
           <div className="space-y-4">
             {PROVIDERS.map((prov) => {
@@ -214,7 +217,7 @@ export default function SettingsPage() {
                       {saved ? (
                         <span className="bg-[#00FF00] px-1.5 py-0.5 border border-black">SAVED</span>
                       ) : (
-                        <span className="text-slate-500">USING DEFAULT WORKSPACE KEY</span>
+                        <span className="text-slate-500">NOT CONFIGURED — ADD YOUR KEY</span>
                       )}
                     </div>
                   </div>

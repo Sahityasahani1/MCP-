@@ -348,7 +348,70 @@ class AgentOrchestrator:
                 except Exception:
                     byok_key = None
 
-            adapter = get_model_adapter(provider_override, api_key_override=byok_key)
+            def _provider_key_available(prov: str, key: Optional[str]) -> bool:
+                if prov == "gemini":
+                    return bool(key or settings.GEMINI_API_KEY)
+                if prov == "groq":
+                    return bool(key or settings.GROQ_API_KEY)
+                if prov == "ollama":
+                    return True
+                if prov == "mock":
+                    # Mock is a test/offline adapter only, never a silent production fallback.
+                    return not settings.is_production()
+                return False
+
+            key_available = _provider_key_available(effective_prov, byok_key)
+            # If the requested provider has no key, transparently use the user's other saved BYOK key.
+            if not key_available and effective_prov in ("gemini", "groq"):
+                alt_prov = "groq" if effective_prov == "gemini" else "gemini"
+                alt_key = None
+                if user_id:
+                    try:
+                        enc_alt = amra_db.get_user_credential(user_id=user_id, provider=alt_prov)
+                        if enc_alt:
+                            alt_key = decrypt_secret(enc_alt)
+                    except Exception:
+                        alt_key = None
+                if alt_key or _provider_key_available(alt_prov, None):
+                    effective_prov = alt_prov
+                    byok_key = alt_key
+                    key_available = True
+
+            if not key_available:
+                unique_warnings = list(dict.fromkeys(source_warnings))
+                if effective_prov in ("gemini", "groq"):
+                    provider_label = "Gemini" if effective_prov == "gemini" else "Groq"
+                    missing_msg = (
+                        f"No **{provider_label}** API key is configured. "
+                        f"Open **Settings** and add your own {provider_label} API key, "
+                        "or switch to a provider you have configured, then try again."
+                    )
+                else:
+                    missing_msg = (
+                        "The requested LLM provider is not available. "
+                        "Open **Settings** and configure your own Gemini or Groq API key, then try again."
+                    )
+                yield f"data: {TextDeltaEvent(content=missing_msg).model_dump_json()}\n\n"
+                session_memory.add_message(
+                    session_id=session_id,
+                    role="assistant",
+                    content=missing_msg,
+                    user_id=user_id,
+                    metadata={
+                        "papers_count": len(found_papers),
+                        "datasets_count": len(found_datasets),
+                        "papers": found_papers,
+                        "datasets": found_datasets,
+                        "paper_insights": paper_insights,
+                        "source_statuses": source_statuses,
+                        "warnings": unique_warnings,
+                        "degraded": disc_degraded,
+                    },
+                )
+                yield f"data: {CompleteEvent(session_id=session_id, source_statuses=source_statuses or None, degraded=disc_degraded, warnings=unique_warnings or None, paper_insights=paper_insights or None).model_dump_json()}\n\n"
+                return
+
+            adapter = get_model_adapter(effective_prov, api_key_override=byok_key)
             llm_messages = list(formatted_messages)
             if found_papers or found_datasets or target_ds or paper_insights:
                 grounded_notes = [
@@ -473,7 +536,7 @@ class AgentOrchestrator:
             assistant_text = "".join(emitted_parts).strip()
 
             llm_result = llm_meta or {
-                "provider": provider_override or settings.MODEL_PROVIDER,
+                "provider": effective_prov,
                 "model": getattr(adapter, "model_name", "unknown"),
                 "prompt_tokens": 0,
                 "completion_tokens": len(assistant_text) // 4,

@@ -78,6 +78,9 @@ const STARTER_PRESETS = [
 
 function toFriendlyError(raw: string): string {
   const lower = (raw || "").toLowerCase();
+  if (lower.includes("api key") || lower.includes("byok")) {
+    return raw;
+  }
   if (lower.includes("401") || lower.includes("unauthorized") || lower.includes("token")) {
     return "Your session expired. Please sign in again to continue.";
   }
@@ -103,7 +106,8 @@ export const ChatInterface: React.FC = () => {
     },
   ]);
   const [input, setInput] = useState("");
-  const [provider] = useState<"gemini" | "groq" | "ollama">("gemini");
+  const [provider, setProvider] = useState<"gemini" | "groq">("gemini");
+  const [configuredProviders, setConfiguredProviders] = useState<Record<string, boolean>>({});
   const [isStreaming, setIsStreaming] = useState(false);
   const [currentThought, setCurrentThought] = useState<string | null>(null);
   const [activeError, setActiveError] = useState<string | null>(null);
@@ -156,11 +160,37 @@ export const ChatInterface: React.FC = () => {
     fetchCurrentUser();
   }, [apiBaseUrl]);
 
+  useEffect(() => {
+    const fetchConfiguredProviders = async () => {
+      try {
+        const res = await fetch(`${apiBaseUrl}/api/auth/credentials`, {
+          headers: getAuthHeaders(),
+          cache: "no-store",
+        });
+        if (!res.ok) {
+          setConfiguredProviders({});
+          return;
+        }
+        const data = await res.json();
+        const map: Record<string, boolean> = {};
+        for (const item of data.credentials || []) {
+          map[item.provider] = Boolean(item.configured);
+        }
+        setConfiguredProviders(map);
+        setProvider((prev) => (map[prev] ? prev : map.groq ? "groq" : map.gemini ? "gemini" : prev));
+      } catch {
+        setConfiguredProviders({});
+      }
+    };
+    fetchConfiguredProviders();
+  }, [apiBaseUrl, currentUser?.id]);
+
   const handleSignOut = () => {
     if (typeof window !== "undefined") {
       localStorage.removeItem("amra_auth_token");
     }
     setCurrentUser(null);
+    setConfiguredProviders({});
     handleNewSession();
     showToast("Signed out cleanly.");
   };
@@ -928,8 +958,39 @@ export const ChatInterface: React.FC = () => {
         </div>
       )}
 
+      {/* BYOK Provider Selector */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t-4 border-black">
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-[10px] font-black uppercase text-black">
+            LLM PROVIDER (YOUR API KEY):
+          </span>
+          {(["gemini", "groq"] as const).map((prov) => (
+            <button
+              key={prov}
+              type="button"
+              onClick={() => setProvider(prov)}
+              disabled={isStreaming}
+              aria-pressed={provider === prov}
+              className={`px-2.5 py-1.5 border-2 border-black font-mono text-[10px] font-black uppercase shadow-[2px_2px_0_#000000] cursor-pointer disabled:opacity-40 ${
+                provider === prov ? "bg-[#00FFFF] text-black" : "bg-white text-black hover:bg-[#FFFF00]"
+              }`}
+            >
+              {prov.toUpperCase()} {configuredProviders[prov] ? "✓" : "!"}
+            </button>
+          ))}
+        </div>
+        {!configuredProviders[provider] && (
+          <Link
+            href="/settings"
+            className="font-mono text-[10px] font-black uppercase underline decoration-2 underline-offset-2 hover:bg-[#FFFF00]"
+          >
+            ADD YOUR {provider.toUpperCase()} API KEY IN SETTINGS
+          </Link>
+        )}
+      </div>
+
       {/* Brutalist Input Bar with Stream Cancellation */}
-      <form onSubmit={handleSubmit} className="flex gap-3 pt-3 border-t-4 border-black">
+      <form onSubmit={handleSubmit} className="flex gap-3 pt-2">
         <input
           ref={inputRef}
           type="text"

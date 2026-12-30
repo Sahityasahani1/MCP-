@@ -228,7 +228,8 @@ Open `http://localhost:3000` in your browser.
 cp .env.production.example .env.production
 # Edit .env.production: set AMRA_SITE_ADDRESS=app.yourdomain.com, APP_BASE_URL and
 # BACKEND_BASE_URL=https://app.yourdomain.com, CORS_ALLOWED_ORIGINS=https://app.yourdomain.com,
-# environment=production, random JWT_SECRET_KEY/API_AUTH_KEY, ALLOW_DEV_OAUTH=false, one LLM API key.
+# environment=production, random JWT_SECRET_KEY/API_AUTH_KEY, ALLOW_DEV_OAUTH=false.
+# LLM keys are optional on the server: leave them blank for BYOK-only deployments where users add their own keys in Settings.
 # Replace ALL placeholders; startup validation rejects REPLACE_WITH_*/default secrets.
 docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
@@ -268,6 +269,10 @@ python scripts/amra_backup.py restore backups/amra_backup_YYYYMMDD_HHMMSS.zip --
 2. In `.env.production` set `AMRA_SITE_ADDRESS=app.yourdomain.com`, `APP_BASE_URL=https://app.yourdomain.com`, `BACKEND_BASE_URL=https://app.yourdomain.com`, and `CORS_ALLOWED_ORIGINS=https://app.yourdomain.com` (keep `NEXT_PUBLIC_API_URL` empty for same-origin `/api/*`).
 3. Run `docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml up -d --build`; Caddy obtains a public TLS certificate automatically.
 4. Optional real OAuth: register provider apps with callbacks `https://app.yourdomain.com/api/auth/oauth/callback/{google|github|microsoft}`, then set `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` (or GitHub/Microsoft equivalents) in `.env.production` and restart `backend`. `/api/auth/providers` automatically reveals the configured social buttons; local email/password auth remains available.
+
+#### BYOK (User-Supplied API Keys) & No-Domain Deployments
+- **BYOK mode:** Leave server `GEMINI_API_KEY` and `GROQ_API_KEY` blank so the deployment owner pays nothing for LLM usage. Users register/login, open **Settings**, and save their own encrypted Gemini or Groq key (plus optional Kaggle/HF credentials). The chat UI shows a **Gemini / Groq provider selector** and automatically defaults to whichever provider the user has saved; the backend uses that user's decrypted key for their request, transparently falls back to their other saved provider key if needed, and returns clear Settings guidance instead of a silent mock response when no key is configured. BYOK values are encrypted at rest with a key derived from `JWT_SECRET_KEY`, so preserve that secret across backups/deployments.
+- **No domain:** Set `AMRA_SITE_ADDRESS` to the server public IP (or a free `sslip.io` hostname), and set `APP_BASE_URL`, `BACKEND_BASE_URL`, and `CORS_ALLOWED_ORIGINS` to `https://<that-host>` (keep `NEXT_PUBLIC_API_URL` empty). Direct-IP HTTPS uses Caddy's internal CA (browser shows a one-time certificate warning); `sslip.io` gets a trusted Let's Encrypt certificate if ports 80/443 are reachable. Alternatively expose the running stack through Cloudflare Tunnel. Real OAuth is not recommended on bare IP/self-signed deployments; use email/password auth.
 
 > **Cloudflare Pages note:** Direct `wrangler pages deploy .next` deployment is not supported for this Next.js app because it relies on server rewrites and a separate FastAPI backend. Use Docker Compose + reverse proxy, or add an OpenNext/`@cloudflare/next-on-pages` adapter. Cloudflare can still front the deployment as CDN/DNS, and `public/_headers` + `public/_routes.json` remain available.
 
