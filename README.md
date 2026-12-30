@@ -241,6 +241,27 @@ docker compose --env-file .env.production -f docker-compose.yml -f docker-compos
 - Local TLS smoke: set `AMRA_SITE_ADDRESS=localhost`, run the command above, then verify `curl -k https://localhost/api/health` and `https://localhost/api/health/ready` (`http://localhost:3000` also remains reachable on loopback). For public domains, point DNS at the server and allow ports 80/443.
 - Smoke-check `/api/health`, `/api/health/ready`, login, a literature/dataset search, and one HITL approval pipeline.
 
+#### Production Backups & Restore
+The stack uses a named Docker volume for `amra_users.db` (SQLite WAL) and host directories for datasets/exports. `scripts/amra_backup.py` performs an online, WAL-safe SQLite backup inside the running backend container (`sqlite3.Connection.backup`) plus `processed_data/` and `data/raw/`, writes a timestamped zip with `manifest.json` into gitignored `backups/`, verifies `PRAGMA integrity_check`, and prunes old archives (default keep 7):
+
+```bash
+python scripts/amra_backup.py backup --keep 7
+python scripts/amra_backup.py list
+python scripts/amra_backup.py verify backups/amra_backup_YYYYMMDD_HHMMSS.zip
+python scripts/amra_backup.py restore backups/amra_backup_YYYYMMDD_HHMMSS.zip --yes
+```
+
+- Defaults target the production overlay (`.env.production` + `docker-compose.yml` + `docker-compose.prod.yml`); override with `--env-file` / `--compose-file` if needed.
+- `restore` validates the archive, stops `backend` and `pipeline-worker`, replaces the SQLite DB on the named volume (clearing `-wal`/`-shm`), restores data files present in the archive, and runs `docker compose up -d`. Files not in the backup are left untouched.
+- Backups intentionally exclude `.env.production` and other secret files — store those separately in a secrets manager or encrypted vault.
+- Schedule backups externally (cron/Task Scheduler) and periodically run a restore drill; the tool is covered by `tests/test_backup_tool.py`.
+
+#### Own-Domain HTTPS & Real OAuth Checklist
+1. Point DNS `A`/`AAAA` for `app.yourdomain.com` at your server and allow inbound `80/443`.
+2. In `.env.production` set `AMRA_SITE_ADDRESS=app.yourdomain.com`, `APP_BASE_URL=https://app.yourdomain.com`, `BACKEND_BASE_URL=https://app.yourdomain.com`, and `CORS_ALLOWED_ORIGINS=https://app.yourdomain.com` (keep `NEXT_PUBLIC_API_URL` empty for same-origin `/api/*`).
+3. Run `docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml up -d --build`; Caddy obtains a public TLS certificate automatically.
+4. Optional real OAuth: register provider apps with callbacks `https://app.yourdomain.com/api/auth/oauth/callback/{google|github|microsoft}`, then set `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` (or GitHub/Microsoft equivalents) in `.env.production` and restart `backend`. `/api/auth/providers` automatically reveals the configured social buttons; local email/password auth remains available.
+
 > **Cloudflare Pages note:** Direct `wrangler pages deploy .next` deployment is not supported for this Next.js app because it relies on server rewrites and a separate FastAPI backend. Use Docker Compose + reverse proxy, or add an OpenNext/`@cloudflare/next-on-pages` adapter. Cloudflare can still front the deployment as CDN/DNS, and `public/_headers` + `public/_routes.json` remain available.
 
 ### Option C: Local Docker Smoke Run

@@ -36,6 +36,9 @@ data/raw/*
 processed_data/*
 !processed_data/.gitkeep
 
+# Local production backups (may contain tenant data)
+backups/
+
 # Node / Frontend
 frontend/node_modules/
 frontend/.next/
