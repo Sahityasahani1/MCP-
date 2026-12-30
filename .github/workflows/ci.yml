@@ -60,6 +60,11 @@ jobs:
     - name: Run Production Backup Tool Pytest Suite
       run: python -m pytest tests/test_backup_tool.py -q
 
+    - name: Run Deployment Env Generator Tests & Bootstrap Syntax Check
+      run: |
+        python -m pytest tests/test_deploy_env_generator.py -q
+        bash -n deploy/bootstrap_amra_vm.sh
+
     - name: Run Offline Search Quality Evaluation Gate
       run: python tests/eval_search_quality.py --gate
 

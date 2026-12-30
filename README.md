@@ -224,6 +224,14 @@ Open `http://localhost:3000` in your browser.
 
 ### Option B: Production Docker Compose (Recommended)
 
+> **Zero-cost public deployment with no domain (Oracle Cloud Always Free + sslip.io HTTPS):** see the complete runbook [`ORACLE_DEPLOYMENT.md`](./ORACLE_DEPLOYMENT.md) (mirror: [`docx/ORACLE_DEPLOYMENT.md`](./docx/ORACLE_DEPLOYMENT.md)) and the automation it uses: `scripts/amra_deploy_env.py` (validated production env generator for BYOK/shared modes) and `deploy/bootstrap_amra_vm.sh` (Docker, swap, UFW, deploy, backup cron, health checks).
+>
+> ```bash
+> sudo bash deploy/bootstrap_amra_vm.sh --site <public-ip> --mode byok
+> # or shared free-tier demo fallback key:
+> # sudo --preserve-env=AMRA_SHARED_KEY bash deploy/bootstrap_amra_vm.sh --site <public-ip> --mode shared --shared-provider gemini
+> ```
+
 ```bash
 cp .env.production.example .env.production
 # Edit .env.production: set AMRA_SITE_ADDRESS=app.yourdomain.com, APP_BASE_URL and
