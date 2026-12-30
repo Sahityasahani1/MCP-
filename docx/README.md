@@ -254,7 +254,14 @@ python scripts/amra_backup.py restore backups/amra_backup_YYYYMMDD_HHMMSS.zip --
 - Defaults target the production overlay (`.env.production` + `docker-compose.yml` + `docker-compose.prod.yml`); override with `--env-file` / `--compose-file` if needed.
 - `restore` validates the archive, stops `backend` and `pipeline-worker`, replaces the SQLite DB on the named volume (clearing `-wal`/`-shm`), restores data files present in the archive, and runs `docker compose up -d`. Files not in the backup are left untouched.
 - Backups intentionally exclude `.env.production` and other secret files — store those separately in a secrets manager or encrypted vault.
-- Schedule backups externally (cron/Task Scheduler) and periodically run a restore drill; the tool is covered by `tests/test_backup_tool.py`.
+- **Scheduled backups (Windows Task Scheduler):** `scripts/amra_backup_schedule.ps1` registers a daily job that runs the online backup (default 02:00, keep 7) and logs to `backups/scheduled_backup.log`:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts\amra_backup_schedule.ps1 -Action install
+  powershell -ExecutionPolicy Bypass -File scripts\amra_backup_schedule.ps1 -Action status
+  powershell -ExecutionPolicy Bypass -File scripts\amra_backup_schedule.ps1 -Action run   # manual test
+  powershell -ExecutionPolicy Bypass -File scripts\amra_backup_schedule.ps1 -Action uninstall
+  ```
+  Customize with `-At 03:30`, `-Keep 14`, or `-TaskName "AMRA Production Backup"`. On Linux/macOS, install the cron line from `scripts/amra_backup_cron.example`. Periodically run a restore drill; the tool is covered by `tests/test_backup_tool.py` (also executed in CI).
 
 #### Own-Domain HTTPS & Real OAuth Checklist
 1. Point DNS `A`/`AAAA` for `app.yourdomain.com` at your server and allow inbound `80/443`.

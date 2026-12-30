@@ -101,3 +101,18 @@ def test_resolve_compose_prefers_prod_overlay(tmp_path):
     assert env_file and env_file.name == ".env.production"
     assert str(tmp_path / "docker-compose.prod.yml") in cmd
     assert str(tmp_path / "docker-compose.yml") in cmd
+
+
+def test_backup_schedule_artifacts_and_ci_coverage():
+    ps1 = (PROJECT_ROOT / "scripts" / "amra_backup_schedule.ps1").read_text(encoding="utf-8")
+    for action in ("install", "uninstall", "status", "run"):
+        assert action in ps1
+    assert "Register-ScheduledTask" in ps1
+    assert "scripts\\amra_backup.py" in ps1
+    assert "backups\\scheduled_backup.log" in ps1
+
+    cron = (PROJECT_ROOT / "scripts" / "amra_backup_cron.example").read_text(encoding="utf-8")
+    assert "scripts/amra_backup.py backup --keep 7" in cron
+
+    ci = (PROJECT_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "pytest tests/test_backup_tool.py" in ci

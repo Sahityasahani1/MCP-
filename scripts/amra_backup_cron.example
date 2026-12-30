@@ -1,0 +1,11 @@
+# AMRA production backup schedule (Linux/macOS cron)
+#
+# Install with: crontab -e
+# Adjust the repository path (/opt/amra) and Python path to match your server.
+# Ensure Docker is reachable by the cron user (docker group membership or root).
+# Backups run daily at 02:00, keep the newest 7 archives, and append to a log.
+
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+0 2 * * * cd /opt/amra && /usr/bin/python3 scripts/amra_backup.py backup --keep 7 >> /opt/amra/backups/scheduled_backup.log 2>&1
