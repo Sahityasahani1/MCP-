@@ -64,6 +64,7 @@ jobs:
       run: |
         python -m pytest tests/test_deploy_env_generator.py -q
         bash -n deploy/bootstrap_amra_vm.sh
+        bash -n deploy/start_single_container.sh
 
     - name: Run Offline Search Quality Evaluation Gate
       run: python tests/eval_search_quality.py --gate

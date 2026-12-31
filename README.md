@@ -1,3 +1,13 @@
+---
+title: AMRA — Autonomous ML Research Agent
+emoji: 🔬
+colorFrom: yellow
+colorTo: green
+sdk: docker
+pinned: false
+app_port: 7860
+---
+
 # Autonomous ML Research Agent (AMRA)
 > **Enterprise-Grade Model Context Protocol (MCP) AI Workspace for Multi-Source Academic Discovery, Dataset Acquisition, Autonomous Tabular Cleaning & Edge-Accelerated Research**
 
@@ -222,7 +232,11 @@ Open `http://localhost:3000` in your browser.
 - **Cloudflare Edge Dashboard:** `http://localhost:3000/cloudflare`
 - **FastAPI Telemetry Probe:** `http://127.0.0.1:8000/api/cache/stats`
 
-### Option B: Production Docker Compose (Recommended)
+### Option B: Simplest $0 Public Deployment — Hugging Face Spaces (Single Container)
+
+> **No credit card, no SSH, no firewall rules (16 GB RAM Free):** see [`HF_SPACE_DEPLOYMENT.md`](./HF_SPACE_DEPLOYMENT.md) (mirror: [`docx/HF_SPACE_DEPLOYMENT.md`](./docx/HF_SPACE_DEPLOYMENT.md)). Root [`Dockerfile`](./Dockerfile) + [`deploy/start_single_container.sh`](./deploy/start_single_container.sh) bundle FastAPI + Next.js cleanly on port `7860` (also compatible with Render & Railway).
+
+### Option C: Production Docker Compose (Self-Hosted VPS / Oracle Always Free)
 
 > **Zero-cost public deployment with no domain (Oracle Cloud Always Free + sslip.io HTTPS):** see the complete runbook [`ORACLE_DEPLOYMENT.md`](./ORACLE_DEPLOYMENT.md) (mirror: [`docx/ORACLE_DEPLOYMENT.md`](./docx/ORACLE_DEPLOYMENT.md)) and the automation it uses: `scripts/amra_deploy_env.py` (validated production env generator for BYOK/shared modes) and `deploy/bootstrap_amra_vm.sh` (Docker, swap, UFW, deploy, backup cron, health checks).
 >
